@@ -1,0 +1,27 @@
+name: build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: Aurink-iOS
+            destination: generic/platform=iOS
+          - scheme: Aurink-macOS
+            destination: platform=macOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Build ${{ matrix.scheme }}
+        run: |
+          xcodebuild -project Aurink.xcodeproj \
+            -scheme "${{ matrix.scheme }}" \
+            -destination "${{ matrix.destination }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            build
