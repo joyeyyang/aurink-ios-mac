@@ -1,0 +1,84 @@
+import SwiftUI
+
+enum MacTab: CaseIterable {
+    case record, result, history, meeting, settings
+    var title: String {
+        switch self {
+        case .record: return "錄音"
+        case .result: return "結果"
+        case .history: return "歷史"
+        case .meeting: return "會議"
+        case .settings: return "設定"
+        }
+    }
+    var code: String {
+        switch self {
+        case .record: return "RECORD"
+        case .result: return "RESULT"
+        case .history: return "HISTORY"
+        case .meeting: return "MEETING"
+        case .settings: return "SETTINGS"
+        }
+    }
+}
+
+/// Mac window. Resizable: content flexes with the window instead of using a fixed popover size.
+struct MacRootView: View {
+    var model: RecorderModel
+    @State private var tab: MacTab = .record
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Wordmark(size: 19)
+                Spacer()
+                MonoCaption(text: tab.code, tracking: 3)
+            }
+            .padding(.horizontal, 26).padding(.top, 20).padding(.bottom, 12)
+            HStack(spacing: 0) {
+                ForEach(MacTab.allCases, id: \.self) { t in
+                    Button { tab = t } label: {
+                        Text(t.title).font(AFont.sans(12, t == tab ? .bold : .regular)).tracking(3)
+                            .frame(maxWidth: .infinity).padding(.vertical, 10)
+                            .foregroundStyle(t == tab ? Color.white : Palette.ink)
+                            .background(t == tab ? Palette.ink : Color.clear)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .overlay(Rectangle().stroke(Palette.ink, lineWidth: 1))
+            .padding(.horizontal, 26)
+            Group {
+                switch tab {
+                case .record: RecordingScreen(model: model, hint: "⌥ Space", onStop: { tab = .result })
+                case .result: ResultScreen(onAction: { _ in tab = .record })
+                case .history: HistoryScreen()
+                case .meeting: MeetingScreen()
+                case .settings: SettingsScreen()
+                }
+            }
+            .padding(.horizontal, 26).padding(.top, 8).padding(.bottom, tab == .record ? 0 : 22)
+            .frame(maxWidth: 720)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.paper)
+    }
+}
+
+/// Menu-bar popover: the recording screen only.
+struct MacPopover: View {
+    var model: RecorderModel
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Wordmark(size: 17)
+                Spacer()
+                MonoCaption(text: "OFFLINE", tracking: 2)
+            }
+            .padding(.horizontal, 22).padding(.vertical, 14)
+            RecordingScreen(model: model, hint: "⌥ Space").padding(.horizontal, 22)
+        }
+        .background(Palette.paper)
+    }
+}
