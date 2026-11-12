@@ -1,0 +1,154 @@
+import SwiftUI
+
+struct Wordmark: View {
+    var size: CGFloat = 19
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("Aurink").font(AFont.serif(size)).tracking(-0.2)
+            Text("聽筆").font(AFont.serif(size * 0.68)).tracking(size * 0.35 * 0.68).foregroundStyle(Palette.grey)
+        }
+        .foregroundStyle(Palette.ink)
+    }
+}
+
+struct MonoCaption: View {
+    var text: String
+    var size: CGFloat = 9
+    var color: Color = Palette.grey
+    var tracking: CGFloat = 2.5
+    var body: some View {
+        Text(text).font(AFont.mono(size)).tracking(tracking).foregroundStyle(color)
+    }
+}
+
+struct InkRule: View {
+    var color: Color = Palette.ink
+    var body: some View { Rectangle().fill(color).frame(height: 1) }
+}
+
+/// Animated bars shown while recording.
+struct WaveBars: View {
+    var active: Bool
+    var height: CGFloat = 44
+    private static let base: [Double] = [12, 22, 34, 26, 40, 30, 18, 28, 38, 22, 14, 26, 20]
+
+    var body: some View {
+        TimelineView(.animation(paused: !active)) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate
+            HStack(alignment: .center, spacing: 3) {
+                ForEach(0..<Self.base.count, id: \.self) { i in
+                    let k = active ? 0.35 + 0.65 * abs(sin(t * 3.0 + Double(i) * 0.6)) : 0.35
+                    Rectangle()
+                        .fill(active ? Palette.ink : Palette.grey)
+                        .frame(width: 2.5, height: max(3, CGFloat(Self.base[i] * k) * height / 44))
+                }
+            }
+            .frame(height: height)
+        }
+    }
+}
+
+/// Static grayscale waveform band, drawn procedurally (replaces the generated image of the preview).
+struct InkWave: View {
+    var height: CGFloat = 56
+    var body: some View {
+        Canvas { ctx, size in
+            let n = max(1, Int(size.width / 4))
+            var seed: UInt64 = 7
+            for i in 0..<n {
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                let r = Double((seed >> 33) % 1000) / 1000
+                let envelope = 0.25 + 0.75 * abs(sin(Double(i) / Double(n) * .pi * 3.0))
+                let h = max(2, CGFloat(r * envelope) * size.height)
+                let rect = CGRect(x: CGFloat(i) * 4 + 1, y: (size.height - h) / 2, width: 2, height: h)
+                ctx.fill(Path(rect), with: .color(Palette.ink))
+            }
+        }
+        .frame(height: height)
+        .accessibilityHidden(true)
+    }
+}
+
+struct InkSegmented: View {
+    var options: [String]
+    @Binding var selection: Int
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(options.indices, id: \.self) { i in
+                Button { selection = i } label: {
+                    Text(options[i])
+                        .font(AFont.sans(11, .medium)).tracking(1)
+                        .padding(.horizontal, 11).padding(.vertical, 6)
+                        .foregroundStyle(selection == i ? Color.white : Palette.ink)
+                        .background(selection == i ? Palette.ink : Color.clear)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .overlay(Rectangle().stroke(Palette.ink, lineWidth: 1))
+        .fixedSize()
+    }
+}
+
+struct InkSwitch: View {
+    @Binding var isOn: Bool
+    var body: some View {
+        Button { withAnimation(.easeOut(duration: 0.16)) { isOn.toggle() } } label: {
+            ZStack(alignment: isOn ? .trailing : .leading) {
+                Capsule().stroke(Palette.ink, lineWidth: 1.5).frame(width: 36, height: 21)
+                Circle().fill(Palette.ink).frame(width: 12, height: 12).padding(.horizontal, 5)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isOn ? "開" : "關")
+    }
+}
+
+struct InkButtonRow: View {
+    var titles: [String]
+    var primaryIndex: Int = 0
+    var action: (Int) -> Void = { _ in }
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(titles.indices, id: \.self) { i in
+                Button { action(i) } label: {
+                    Text(titles[i])
+                        .font(AFont.sans(12.5)).tracking(2.5)
+                        .frame(maxWidth: .infinity).padding(.vertical, 14)
+                        .foregroundStyle(i == primaryIndex ? Color.white : Palette.ink)
+                        .background(i == primaryIndex ? Palette.ink : Color.white)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                if i < titles.count - 1 { Rectangle().fill(Palette.ink).frame(width: 1) }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .overlay(Rectangle().stroke(Palette.ink, lineWidth: 1))
+    }
+}
+
+struct KeyCap: View {
+    var label: String
+    var body: some View {
+        Text(label).font(AFont.mono(10))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .overlay(Rectangle().stroke(Palette.ink, lineWidth: 1))
+            .foregroundStyle(Palette.ink)
+    }
+}
+
+struct PulseDot: View {
+    @State private var on = false
+    var body: some View {
+        Circle().fill(Palette.ink).frame(width: 7, height: 7)
+            .scaleEffect(on ? 0.55 : 1).opacity(on ? 0.35 : 1)
+            .animation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true), value: on)
+            .onAppear { on = true }
+    }
+}
+
+func formatClock(_ t: TimeInterval) -> (main: String, tenth: String) {
+    let total = Int(t)
+    return (String(format: "%02d:%02d", total / 60, total % 60), String(format: ".%d", Int((t - Double(total)) * 10)))
+}
