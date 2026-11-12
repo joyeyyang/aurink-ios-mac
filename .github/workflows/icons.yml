@@ -1,0 +1,36 @@
+name: icons
+
+# Writes the app icon PNGs into the asset catalogs from the base64 masters in icons/.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'icons/**'
+
+permissions:
+  contents: write
+
+jobs:
+  icons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate icon files
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick >/dev/null
+          IOS=iOS/Assets.xcassets/AppIcon.appiconset
+          MAC=macOS/Assets.xcassets/AppIcon.appiconset
+          mkdir -p "$IOS" "$MAC"
+          base64 -d icons/ios-1024.png.b64 > "$IOS/AppIcon-1024.png"
+          base64 -d icons/mac-1024.png.b64 > /tmp/mac-1024.png
+          for pt in 16 32 128 256 512; do
+            convert /tmp/mac-1024.png -resize ${pt}x${pt} "$MAC/mac-${pt}@1x.png"
+            d=$((pt*2))
+            convert /tmp/mac-1024.png -resize ${d}x${d} "$MAC/mac-${pt}@2x.png"
+          done
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add iOS macOS
+          git diff --cached --quiet || (git commit -m "Generate app icon files" && git push)
