@@ -1,0 +1,155 @@
+import SwiftUI
+
+enum AppTab: CaseIterable {
+    case record, history, meeting, settings
+    var title: String {
+        switch self {
+        case .record: return "錄音"
+        case .history: return "歷史"
+        case .meeting: return "會議"
+        case .settings: return "設定"
+        }
+    }
+}
+
+/// iPhone shell. Everything is flexible: stacks, spacers and safe areas, no fixed device size,
+/// so it adapts from iPhone SE to Pro Max (tuned on 393 x 852 pt, iPhone 15 Pro).
+struct RootView: View {
+    @State private var tab: AppTab = .record
+    @State private var model = RecorderModel()
+    @State private var showResult = false
+    @State private var showKeyboard = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(tab == .record ? "聽筆" : tab.title).font(AFont.serif(24))
+                Spacer()
+                if tab == .record {
+                    Button("歷史") { tab = .history }.buttonStyle(.plain)
+                        .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
+                } else {
+                    MonoCaption(text: "OFFLINE", tracking: 2)
+                }
+            }
+            .padding(.horizontal, 22).padding(.top, 8).padding(.bottom, 12)
+
+            Group {
+                switch tab {
+                case .record: RecordTab(model: model, onStop: { showResult = true })
+                case .history: HistoryScreen()
+                case .meeting: MeetingScreen()
+                case .settings: SettingsScreen(shortcut: "鍵盤 · 麥克風", showsKeyboardGroup: true, onKeyboardPreview: { showKeyboard = true })
+                }
+            }
+            .padding(.horizontal, 22)
+            .frame(maxWidth: 620)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Palette.paper.ignoresSafeArea())
+        .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+        .sheet(isPresented: $showResult) {
+            ResultSheet(onClose: { showResult = false })
+                .presentationDetents([.large])
+        }
+        .fullScreenCover(isPresented: $showKeyboard) {
+            KeyboardPreview(onClose: { showKeyboard = false })
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(AppTab.allCases, id: \.self) { t in
+                Button { tab = t } label: {
+                    Text(t.title).font(AFont.sans(10.5, t == tab ? .bold : .regular)).tracking(3)
+                        .frame(maxWidth: .infinity).padding(.top, 13).padding(.bottom, 8)
+                        .foregroundStyle(t == tab ? Palette.ink : Palette.grey)
+                        .overlay(alignment: .top) { if t == tab { Rectangle().fill(Palette.ink).frame(height: 2) } }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(Palette.paper.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { InkRule() }
+    }
+}
+
+struct RecordTab: View {
+    var model: RecorderModel
+    var onStop: () -> Void
+    @State private var ring = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RecordingScreen(model: model, hint: "", showsInkBand: false)
+            Button {
+                if model.isRecording { model.stop(); onStop() } else { model.start() }
+            } label: {
+                ZStack {
+                    if model.isRecording {
+                        Circle().stroke(Palette.ink.opacity(0.35), lineWidth: 1).frame(width: 118, height: 118)
+                            .scaleEffect(ring ? 1.18 : 0.85).opacity(ring ? 0 : 0.5)
+                            .animation(.easeOut(duration: 2.2).repeatForever(autoreverses: false), value: ring)
+                    }
+                    Circle().stroke(Palette.ink, lineWidth: 2).frame(width: 96, height: 96)
+                    Circle().fill(model.isRecording ? Palette.ink : Color.clear).frame(width: 96, height: 96)
+                    Image(systemName: model.isRecording ? "stop.fill" : "mic")
+                        .font(.system(size: 32)).foregroundStyle(model.isRecording ? Color.white : Palette.ink)
+                }
+                .frame(width: 130, height: 130)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(model.isRecording ? "停止並潤飾" : "開始錄音")
+            .onAppear { ring = true }
+            Text(model.isRecording ? "再按一次,自動潤飾" : "輕點開始說話")
+                .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 12)
+            InkRule()
+            InkWave(height: 44).padding(.horizontal, 2)
+        }
+    }
+}
+
+struct ResultSheet: View {
+    var onClose: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("潤飾完成").font(AFont.serif(22))
+                Spacer()
+                Button("完成", action: onClose).buttonStyle(.plain)
+                    .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
+            }
+            .padding(.top, 24)
+            ResultScreen(onAction: { _ in onClose() })
+                .padding(.bottom, 12)
+        }
+        .padding(.horizontal, 22)
+        .background(Palette.paper.ignoresSafeArea())
+        .preferredColorScheme(.light)
+    }
+}
+
+/// Shows the keyboard extension the way it appears above a text field. It is a mic and a record state, nothing else.
+struct KeyboardPreview: View {
+    var onClose: () -> Void
+    @State private var text = ""
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                MonoCaption(text: "鍵盤預覽 · KEYBOARD", tracking: 2)
+                Spacer()
+                Button("關閉", action: onClose).buttonStyle(.plain)
+                    .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.ink)
+            }
+            .padding(22)
+            Text("說完的文字會落在游標上。這個鍵盤只有麥克風與錄音。")
+                .font(AFont.serif(19, .semibold)).lineSpacing(8)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22)
+            Spacer()
+            KeyboardBarView(showsGlobe: false)
+        }
+        .background(Palette.paper.ignoresSafeArea())
+        .preferredColorScheme(.light)
+    }
+}
