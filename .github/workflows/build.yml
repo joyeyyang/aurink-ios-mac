@@ -58,5 +58,14 @@ jobs:
           git config user.name "github-actions"
           git config user.email "actions@users.noreply.github.com"
           git add screenshots
-          git commit -m "slice-c: keyboard state renders"
-          git push
+          git commit -m "slice-c: keyboard state renders" || echo "nothing new to commit"
+          git push || true
+
+  keyword-selftest:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keyword layers: homophone false positives, gate, post-check, timings
+        run: |
+          swiftc -swift-version 5 -O -o kwtest Shared/Pipeline/KeywordLayers.swift Tests/KeywordSelfTest/main.swift
+          ./kwtest
