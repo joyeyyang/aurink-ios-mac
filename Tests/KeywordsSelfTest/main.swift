@@ -166,6 +166,9 @@ for (source, target) in [("Qki", "Hushkey"), ("cath lights", "TestFlight"), ("Cl
 for t in ["繪圖", "串", "至於", "公司", "公式", "今天才會開始", "這是原因之一", "不要質疑語音"] {
     check(real.correct(t).corrected == t, "real-word trap: \(t)")
 }
+for text in ["今天天氣很好我們晚上去吃火鍋吧", "這份報告的公式要再檢查一次", "我覺得這家公司的服務還不錯", "下禮拜三下午三點開會記得帶電腦", "他說明天可能會下雨所以我們改到室內"] {
+    check(real.correct(text).corrected == text, "owner no-keyword clip unchanged: \(text)")
+}
 // Two length-changing aliases: protected ranges must refer to FINAL text.
 let multiple = real.correct("Qki 和 cath lights")
 for span in multiple.spans {
