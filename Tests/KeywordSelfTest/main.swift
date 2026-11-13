@@ -54,6 +54,27 @@ var bad = LinkFraming.Decoder()
 _ = bad.feed(Data([0xFF, 0xFF, 0xFF, 0xFF, 0x00]))
 check("framing rejects an oversized frame", bad.failed)
 
+// Whisper support: prompt, echo and loop gates, chunking, stitching
+let wp = WhisperPrompt.make(keywords: ["聽筆", "Aurink"])
+check("prompt names keywords", wp.contains("聽筆、Aurink") && wp.count <= WhisperPrompt.maxChars)
+check("prompt without keywords", WhisperPrompt.make(keywords: []) == "以下是繁體中文的語音內容。")
+check("prompt caps at 20 keywords", WhisperPrompt.make(keywords: (0..<40).map { "詞\($0)" }).components(separatedBy: "、").count <= 20)
+check("echo of the prompt is rejected", ASRPostprocess.isPromptEcho("聽筆、Aurink。", prompt: wp))
+check("empty output is an echo", ASRPostprocess.isPromptEcho(" 。", prompt: wp))
+check("real sentence is not an echo", !ASRPostprocess.isPromptEcho("我今天用聽筆開會", prompt: wp))
+check("repetition loop is caught", ASRPostprocess.isRepetitionLoop("謝謝謝謝謝謝謝謝謝謝謝謝"))
+check("phrase loop is caught", ASRPostprocess.isRepetitionLoop("好的好的好的好的好的好的好的好的"))
+check("normal text is not a loop", !ASRPostprocess.isRepetitionLoop("今天天氣很好我們去公園散步然後吃飯"))
+let rate = ChunkPlanner.rate
+check("short audio is one chunk", ChunkPlanner.chunks(count: 20 * rate) == [0..<(20 * rate)])
+let longPlan = ChunkPlanner.chunks(count: 40 * rate)
+check("long audio is covered with overlap", longPlan.first!.lowerBound == 0 && longPlan.last!.upperBound == 40 * rate
+      && zip(longPlan, longPlan.dropFirst()).allSatisfy { $0.upperBound - $1.lowerBound >= rate }
+      && longPlan.allSatisfy { $0.count <= 17 * rate })
+check("tiny tail is merged", ChunkPlanner.chunks(count: 29 * rate + 3000).last!.count >= 2 * rate)
+check("stitch drops duplicated overlap", TextStitcher.join(["今天天氣很好我們去", "我們去公園玩"]) == "今天天氣很好我們去公園玩")
+check("stitch keeps unrelated parts", TextStitcher.join(["你好", "世界"]) == "你好世界")
+
 // timing (real measurement on this machine)
 let text = String(repeating: "我今天用聽筆做會議記錄然後整理成文件。", count: 8)
 let t0 = Date()
