@@ -93,7 +93,7 @@ final class PolishModel {
         let keywords = KeywordList.parse(settings.keywords)
         if settings.keywordCorrection, !keywords.isEmpty {
             let t0 = Date()
-            let c = KeywordLayer.correct(raw, keywords: keywords)
+            let c = KeywordLayer.correct(raw, keywords: keywords, automaticPhonetic: settings.keywordAutoPhonetic)
             timings.correctionMs = Date().timeIntervalSince(t0) * 1000
             corrected = c.text
             keywordChanges = c.changes
