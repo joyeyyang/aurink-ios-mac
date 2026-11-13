@@ -18,7 +18,7 @@ struct KeywordEntry: Codable, Equatable, Sendable, Identifiable {
         /// 2+ chars, no common-word homophone. Normal thresholds.
         case normal
         /// Sounds exactly like a common word (知頤 vs 之一/質疑). Tight
-        /// threshold: only exact-tone pinyin matches qualify, and the common
+        /// threshold: near-exact pinyin matches qualify for review, and the common
         /// word itself is still never overwritten (guard lexicon wins).
         case highRisk
         /// One character. A single syllable has ~15 homophones on average, so
