@@ -43,6 +43,9 @@ struct SettingsScreen: View {
                         row("關鍵字與別名", "編輯別名、查看從還原學到的誤聽") { value("編輯 →") }
                     }.buttonStyle(.plain)
                 }
+                #if os(macOS)
+                group("手機麥克風") { MacLinkPanel() }
+                #endif
                 if showsKeyboardGroup {
                     group("鍵盤") {
                         Button(action: onKeyboardPreview) {
