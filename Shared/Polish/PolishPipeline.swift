@@ -90,7 +90,7 @@ final class PolishModel {
         timings = StageTimings()
         var corrected = raw
         let settings = SettingsStore.shared
-        let keywords = KeywordList.parse(settings.keywords)
+        let keywords = KeywordLayer.texts
         if settings.keywordCorrection, !keywords.isEmpty {
             let t0 = Date()
             let c = KeywordLayer.correct(raw, keywords: keywords, automaticPhonetic: settings.keywordAutoPhonetic)
@@ -157,7 +157,7 @@ final class PolishModel {
         failure = nil
         lastMode = mode
         let settings = SettingsStore.shared
-        let keywords = KeywordList.parse(settings.keywords)
+        let keywords = KeywordLayer.texts
         var hint = keywordsHint
         var injecting = false
         if settings.keywordInjection, !keywords.isEmpty, case .refine = mode {
