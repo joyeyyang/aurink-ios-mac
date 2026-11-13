@@ -38,6 +38,22 @@ check("empty is no text", ASRPostprocess.finalText(raw: "") == nil)
 check("s2t on output", ASRPostprocess.finalText(raw: "开会") == "開會")
 check("ctc default hook is a no-op", CTCSpotting.current.spot(keywords: ["聽筆"], logProbs: CTCLogProbs(frames: 0, vocabSize: 0, data: [], tokens: [])).isEmpty)
 
+// Phone link: pairing URL round trip, framing, bad input
+let pr = LinkPairing(host: "192.168.1.20", port: 51234, token: LinkPairing.makeToken(), name: "Joy Mac")
+check("pairing url round trip", pr.url.flatMap { LinkPairing.parse($0) } == pr)
+check("pairing rejects bad token", LinkPairing.parse(URL(string: "aurink://pair?h=1.2.3.4&p=80&t=zz&n=x")!) == nil)
+check("pairing rejects other host", LinkPairing.parse(URL(string: "aurink://record")!) == nil)
+let msg = LinkMessage.text(LinkText(id: "1", raw: "听笔", text: "聽筆", candidates: [LinkCandidate(word: "聽筆", start: 0.1, end: 0.6, score: -2.0)], duration: 1.2))
+var dec = LinkFraming.Decoder()
+let frame = LinkFraming.encode(msg)!
+let both = frame + LinkFraming.encode(.ack(id: "1"))!
+var got: [LinkMessage] = []
+for byte in both { got += dec.feed(Data([byte])) }   // one byte at a time
+check("framing survives byte-by-byte delivery", got == [msg, .ack(id: "1")])
+var bad = LinkFraming.Decoder()
+_ = bad.feed(Data([0xFF, 0xFF, 0xFF, 0xFF, 0x00]))
+check("framing rejects an oversized frame", bad.failed)
+
 // timing (real measurement on this machine)
 let text = String(repeating: "我今天用聽筆做會議記錄然後整理成文件。", count: 8)
 let t0 = Date()
