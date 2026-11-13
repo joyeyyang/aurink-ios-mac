@@ -43,6 +43,10 @@ final class PolishModel {
     private(set) var tone: PolishTone
     /// Hotwords / names forwarded into the model prompt.
     var keywordsHint = ""
+    /// Substitutions made by the keyword layers in the last run; each can be undone.
+    private(set) var keywordChanges: [KeywordChange] = []
+    /// Milliseconds spent per layer in the last run.
+    private(set) var timings = StageTimings()
     /// Slice E: persist these into history. Called once per finished run.
     var onRecord: ((PolishRecord) -> Void)?
 
@@ -82,7 +86,19 @@ final class PolishModel {
         translations = [:]
         showingTranslation = nil
         failure = nil
-        let parsed = PolishCommand.parse(raw, defaultMode: .refine(tone))
+        keywordChanges = []
+        timings = StageTimings()
+        var corrected = raw
+        let settings = SettingsStore.shared
+        let keywords = KeywordList.parse(settings.keywords)
+        if settings.keywordCorrection, !keywords.isEmpty {
+            let t0 = Date()
+            let c = KeywordCorrector.correct(raw, keywords: keywords)
+            timings.correctionMs = Date().timeIntervalSince(t0) * 1000
+            corrected = c.text
+            keywordChanges = c.changes
+        }
+        let parsed = PolishCommand.parse(corrected, defaultMode: .refine(tone))
         workingText = parsed.text
         lastCommand = parsed.matched
         await run(mode: parsed.mode)
@@ -112,6 +128,19 @@ final class PolishModel {
         refineResult = nil
         translations = [:]
         showingTranslation = nil
+        keywordChanges = []
+        timings = StageTimings()
+    }
+
+    /// Puts back what the speaker said at one keyword substitution.
+    func undoKeywordChange(_ id: UUID) {
+        guard let i = keywordChanges.firstIndex(where: { $0.id == id }) else { return }
+        let change = keywordChanges[i]
+        if var r = refineResult, let range = r.text.range(of: change.keyword) {
+            r.text.replaceSubrange(range, with: change.original)
+            refineResult = r
+        }
+        keywordChanges.remove(at: i)
     }
 
     // MARK: - engine run
@@ -126,17 +155,44 @@ final class PolishModel {
         phase = .working
         failure = nil
         lastMode = mode
+        let settings = SettingsStore.shared
+        let keywords = KeywordList.parse(settings.keywords)
+        var hint = keywordsHint
+        var injecting = false
+        if settings.keywordInjection, !keywords.isEmpty, case .refine = mode {
+            let t0 = Date()
+            let gated = KeywordInjector.gate(text: text, keywords: keywords)
+            timings.gateMs = Date().timeIntervalSince(t0) * 1000
+            if !gated.isEmpty {
+                hint = KeywordInjector.promptLine(gated)
+                injecting = true
+            }
+        }
         let request = PolishRequest(
-            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: keywordsHint
+            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
         )
         let engine: any PolishEngine
-        if llama.isAvailable {
+        if llama.isAvailable && settings.polishWithModel {
             engine = llama
         } else {
             engine = fallback
         }
         do {
-            let result = try await engine.polish(request)
+            var result = try await engine.polish(request)
+            timings.polishMs = result.elapsed * 1000
+            if injecting, !result.usedFallback {
+                let t1 = Date()
+                let check = KeywordPostCheck.verify(input: text, output: result.text, keywords: keywords)
+                timings.checkMs = Date().timeIntervalSince(t1) * 1000
+                if check.rejected {
+                    var fb = try await fallback.polish(PolishRequest(text: text, mode: mode, audioDuration: audioDuration))
+                    fb.caveat = "模型改動了關鍵字,已撤回,改用規則潤飾"
+                    result = fb
+                } else {
+                    result.text = check.text
+                    keywordChanges += check.changes
+                }
+            }
             finish(result, mode: mode)
         } catch let error as PolishEngineError {
             await recover(error, request: request, mode: mode)
