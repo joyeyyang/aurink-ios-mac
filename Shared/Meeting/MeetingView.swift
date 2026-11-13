@@ -19,6 +19,13 @@ struct MeetingView: View {
             InkRule()
             bottomBar
         }
+        .task {
+            // Launch argument for CI screenshots: -aurinkMeetingDemo 1 (transcript) or 2 (summary).
+            let mode = UserDefaults.standard.integer(forKey: "aurinkMeetingDemo")
+            guard mode > 0, model.session == nil else { return }
+            await model.runDemo()
+            tab = mode == 2 ? 1 : 0
+        }
     }
 
     private var statusBar: some View {
