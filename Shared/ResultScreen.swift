@@ -67,6 +67,25 @@ struct ResultScreen: View {
                     stat("用時", String(format: "%.1fs", result.elapsed))
                 }
                 .padding(.top, 12)
+                if !model.keywordChanges.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        MonoCaption(text: "關鍵字替換", tracking: 3)
+                        ForEach(model.keywordChanges) { change in
+                            HStack(spacing: 8) {
+                                Text("\(change.original) → \(change.keyword)")
+                                    .font(AFont.sans(12.5)).foregroundStyle(Palette.ink)
+                                Spacer()
+                                Button("還原") { model.undoKeywordChange(change.id) }
+                                    .buttonStyle(.plain)
+                                    .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
+                            }
+                        }
+                    }
+                    .padding(.top, 12)
+                }
+                if !model.timings.summary.isEmpty {
+                    MonoCaption(text: model.timings.summary, tracking: 1).padding(.top, 8)
+                }
             }
         }
     }
