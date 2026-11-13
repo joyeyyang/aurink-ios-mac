@@ -53,7 +53,7 @@ final class MicCapture {
         let session = AVAudioSession.sharedInstance()
         if keepAlive {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
-                                    options: [.mixWithOthers, .allowBluetoothHFP, .defaultToSpeaker])
+                                    options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         } else {
             try session.setCategory(.playAndRecord, mode: .measurement,
                                     options: [.duckOthers, .defaultToSpeaker])
