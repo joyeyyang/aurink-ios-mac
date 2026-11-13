@@ -194,6 +194,15 @@ final class PolishModel {
                     keywordChanges += check.changes
                 }
             }
+            if !result.usedFallback, case .refine = mode {
+                // Guarded spans: keywords the correction layer put in must survive the model.
+                let guarded = keywordChanges.filter { $0.source != "llm" }.map { $0.keyword }
+                if !KeywordPostCheck.keepsGuarded(output: result.text, guarded: guarded) {
+                    var fb = try await fallback.polish(PolishRequest(text: text, mode: mode, audioDuration: audioDuration))
+                    fb.caveat = "模型改掉了已校正的關鍵字,已撤回,改用規則潤飾"
+                    result = fb
+                }
+            }
             finish(result, mode: mode)
         } catch let error as PolishEngineError {
             await recover(error, request: request, mode: mode)
