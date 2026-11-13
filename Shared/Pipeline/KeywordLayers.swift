@@ -48,8 +48,16 @@ enum KeywordLayer {
             ObservedKeywordSeeds.seedOwnerDefaults(into: s)
             UserDefaults.standard.set(true, forKey: "keywordsSeeded")
         }
+        // One-time migration of the old plain-text list from Settings into the store.
+        if !UserDefaults.standard.bool(forKey: "keywordsMigrated") {
+            sync(KeywordList.parse(UserDefaults.standard.string(forKey: "keywords") ?? ""), into: s)
+            UserDefaults.standard.set(true, forKey: "keywordsMigrated")
+        }
         return s
     }()
+
+    /// The store is the single source of truth: enabled keywords only.
+    static var texts: [String] { store.entries.filter { $0.isEnabled }.map { $0.text } }
 
     static func sync(_ keywords: [String], into store: KeywordStore = KeywordLayer.store) {
         for k in keywords where !store.entries.contains(where: { $0.text == k }) {
@@ -61,7 +69,6 @@ enum KeywordLayer {
     static func correct(_ text: String, keywords: [String],
                         store: KeywordStore = KeywordLayer.store,
                         automaticPhonetic: Bool = false) -> (text: String, changes: [KeywordChange]) {
-        sync(keywords, into: store)
         var opts = KeywordCorrector.Options()
         opts.automaticPhonetic = automaticPhonetic
         let r = KeywordCorrector(store: store, options: opts).correct(text)
