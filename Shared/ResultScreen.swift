@@ -1,20 +1,120 @@
 import SwiftUI
 
 /// 02 潤飾結果: raw text above, polished text below, three actions.
+///
+/// Pass `model:` a PolishModel to show real pipeline output (raw ASR text, live
+/// phase, engine tag, honest caveats, the 原文/EN translation toggle). Without
+/// one it renders the original sample, so previews and any not-yet-wired shell
+/// keep working unchanged. 貼上 / 複製 / 重錄 still go to `onAction` - the paste
+/// and copy themselves belong to the shell (slices C/E).
 struct ResultScreen: View {
+    var model: PolishModel? = nil
     var onAction: (Int) -> Void = { _ in }
     @State private var english = false
 
-    private var raw: String { english ? "ok so um the deploy is blocked because the the migration script keeps timing out on staging." : Sample.rawZh }
-    private var polished: String { english ? "The deploy is blocked: the migration script keeps timing out on staging." : Sample.polishedZh }
-
     var body: some View {
+        if let model {
+            realBody(model)
+        } else {
+            sampleBody
+        }
+    }
+
+    // MARK: - Real pipeline output
+
+    @ViewBuilder
+    private func realBody(_ model: PolishModel) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            tag("原文", right: asrTag(model)).padding(.top, 14)
+            Text(model.rawText.isEmpty ? "還沒有內容" : model.rawText)
+                .font(AFont.sans(13, .light)).lineSpacing(7).foregroundStyle(Palette.grey).padding(.top, 10)
+            tag("潤飾", right: engineTag(model)).padding(.top, 24)
+            polishedContent(model)
+            Spacer(minLength: 16)
+            HStack { Spacer(); languagePicker(model) }
+                .padding(.bottom, 12)
+            InkButtonRow(titles: ["貼上 ⌘V", "複製", "重錄"], action: onAction)
+        }
+    }
+
+    @ViewBuilder
+    private func polishedContent(_ model: PolishModel) -> some View {
+        switch model.phase {
+        case .idle:
+            (Text("等待錄音") + Text("▏"))
+                .font(AFont.serif(19, .semibold)).foregroundStyle(Palette.ghost).padding(.top, 10)
+        case .working:
+            (Text("潤飾中") + Text("▏"))
+                .font(AFont.serif(19, .semibold)).foregroundStyle(Palette.grey).padding(.top, 10)
+        case .failed:
+            Text(model.failure ?? "潤飾失敗")
+                .font(AFont.sans(13)).lineSpacing(6).foregroundStyle(Palette.ink).padding(.top, 10)
+            Button("重試") { Task { await model.retry() } }
+                .buttonStyle(.plain)
+                .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
+                .padding(.top, 8)
+        case .done:
+            if let result = model.result {
+                (Text(result.text) + Text("▏"))
+                    .font(AFont.serif(19, .semibold)).lineSpacing(9)
+                    .foregroundStyle(Palette.ink).padding(.top, 10)
+                if let caveat = result.caveat {
+                    MonoCaption(text: "※ " + caveat, tracking: 1).padding(.top, 8)
+                }
+                HStack(spacing: 16) {
+                    if result.removedFillers > 0 { stat("刪減贅字", "\(result.removedFillers)") }
+                    if result.sentenceBreaks > 0 { stat("斷句", "\(result.sentenceBreaks)") }
+                    stat("用時", String(format: "%.1fs", result.elapsed))
+                }
+                .padding(.top, 12)
+            }
+        }
+    }
+
+    private func asrTag(_ model: PolishModel) -> String {
+        guard let duration = model.audioDuration else { return "ASR" }
+        return "ASR · " + formatClock(duration).main
+    }
+
+    private func engineTag(_ model: PolishModel) -> String {
+        switch model.phase {
+        case .working: return "…"
+        case .done: return model.result?.engineName ?? "—"
+        case .idle, .failed: return "—"
+        }
+    }
+
+    /// 原文 / EN. EN is a real translation run through the pipeline (cached per
+    /// language); without the model it comes back as the raw text plus a caveat,
+    /// never as an invented translation.
+    private func languagePicker(_ model: PolishModel) -> some View {
+        InkSegmented(
+            options: ["原文", "EN"],
+            selection: Binding(
+                get: { model.showingTranslation == .en ? 1 : 0 },
+                set: { index in
+                    if index == 1 {
+                        Task { await model.translate(.en) }
+                    } else {
+                        model.showOriginal()
+                    }
+                }
+            )
+        )
+    }
+
+    // MARK: - Sample (previews and the unwired shell)
+
+    private var sampleRaw: String { english ? "ok so um the deploy is blocked because the the migration script keeps timing out on staging." : Sample.rawZh }
+    private var samplePolished: String { english ? "The deploy is blocked: the migration script keeps timing out on staging." : Sample.polishedZh }
+
+    private var sampleBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             tag("原文", right: english ? "ASR · 00:11" : "ASR · 00:42").padding(.top, 14)
-            Text(raw).font(AFont.sans(13, .light)).lineSpacing(7).foregroundStyle(Palette.grey).padding(.top, 10)
+            Text(sampleRaw).font(AFont.sans(13, .light)).lineSpacing(7).foregroundStyle(Palette.grey).padding(.top, 10)
             tag("潤飾", right: "LOCAL 9B").padding(.top, 24)
-            (Text(polished) + Text("▏"))
-                .font(english ? AFont.serif(19, .semibold) : AFont.serif(19, .semibold))
+            (Text(samplePolished) + Text("▏"))
+                .font(AFont.serif(19, .semibold))
                 .lineSpacing(9).foregroundStyle(Palette.ink).padding(.top, 10)
             HStack(spacing: 16) {
                 if english { stat("FILLERS", "3"); stat("用時", "0.6s") }
@@ -27,6 +127,8 @@ struct ResultScreen: View {
             InkButtonRow(titles: english ? ["Paste ⌘V", "Copy", "Retry"] : ["貼上 ⌘V", "複製", "重錄"], action: onAction)
         }
     }
+
+    // MARK: - shared pieces
 
     private func tag(_ label: String, right: String) -> some View {
         HStack(spacing: 10) {

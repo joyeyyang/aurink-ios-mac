@@ -1,0 +1,106 @@
+import AVFoundation
+import Foundation
+
+/// Microphone in, 16 kHz mono float32 out, with a rough loudness per chunk.
+///
+/// Ported from hushkey's two capture types (iOS `MicCapture`, macOS
+/// `MicrophoneCapture`) into one cross-platform type: same conversion target,
+/// same -55…0 dBFS level curve, so a level that "looks like speech" means the
+/// same thing on both platforms.
+///
+/// The tap runs on a real-time audio thread: `onSamples` and `onLevel` must
+/// not block and must hop elsewhere for real work. Safe to compile into the
+/// keyboard extension (no UIApplication, no non-extension APIs).
+final class MicCapture {
+    static let sampleRate: Double = 16_000
+
+    enum CaptureError: LocalizedError {
+        case noMicrophone
+        var errorDescription: String? {
+            switch self {
+            case .noMicrophone: return "找不到可用的麥克風。"
+            }
+        }
+    }
+
+    private let engine = AVAudioEngine()
+    private var converter: AVAudioConverter?
+    private let target = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
+    )!
+
+    /// One converted chunk, ~0.09 s of 16 kHz mono. Called on the audio thread.
+    var onSamples: (([Float]) -> Void)?
+    /// Loudness of the same chunk, 0…1. Called on the audio thread, same rate.
+    var onLevel: ((Float) -> Void)?
+
+    /// RMS in dBFS mapped onto 0…1 over the -55…0 dB range, which covers
+    /// speech without pinning the meter. Same curve as hushkey.
+    static func level(of samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var sum: Float = 0
+        for s in samples { sum += s * s }
+        let rms = (sum / Float(samples.count)).squareRoot()
+        let db = 20 * log10(max(rms, 1e-7))
+        return max(0, min(1, (db + 55) / 55))
+    }
+
+    /// `keepAlive` leaves the iOS audio session active on stop — meeting mode's
+    /// long recordings live inside other apps' playback and must not tear the
+    /// session down between segments. Ordinary dictation leaves it false.
+    func start(keepAlive: Bool = false) throws {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        if keepAlive {
+            try session.setCategory(.playAndRecord, mode: .spokenAudio,
+                                    options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
+        } else {
+            try session.setCategory(.playAndRecord, mode: .measurement,
+                                    options: [.duckOthers, .defaultToSpeaker])
+        }
+        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        #endif
+
+        let input = engine.inputNode
+        let format = input.inputFormat(forBus: 0)
+        guard format.sampleRate > 0 else {
+            throw CaptureError.noMicrophone
+        }
+        converter = AVAudioConverter(from: format, to: target)
+
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
+            guard let self, let converter = self.converter else { return }
+            let ratio = self.target.sampleRate / format.sampleRate
+            let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 1024
+            guard let out = AVAudioPCMBuffer(pcmFormat: self.target, frameCapacity: capacity),
+                  let channel = out.floatChannelData else { return }
+            var error: NSError?
+            var supplied = false
+            let status = converter.convert(to: out, error: &error) { _, state in
+                if supplied {
+                    state.pointee = .noDataNow
+                    return nil
+                }
+                supplied = true
+                state.pointee = .haveData
+                return buffer
+            }
+            guard status != .error, error == nil, out.frameLength > 0 else { return }
+            let samples = Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
+            self.onLevel?(Self.level(of: samples))
+            self.onSamples?(samples)
+        }
+
+        engine.prepare()
+        try engine.start()
+    }
+
+    func stop(keepAlive: Bool = false) {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        #if os(iOS)
+        guard !keepAlive else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+}

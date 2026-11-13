@@ -7,14 +7,18 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Build for simulator
+      - name: Open the meeting tab by default (CI checkout only, not committed)
+        run: |
+          sed -i '' 's/@State private var tab: AppTab = .record/@State private var tab: AppTab = .meeting/' iOS/RootView.swift
+          sed -i '' 's/@State private var tab: MacTab = .record/@State private var tab: MacTab = .meeting/' macOS/MacRootView.swift
+          grep -n 'tab: AppTab\|tab: MacTab' iOS/RootView.swift macOS/MacRootView.swift
+      - name: Build iOS simulator
         run: |
           xcodebuild -project Aurink.xcodeproj -scheme Aurink-iOS -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - name: Screenshots
+      - name: iOS screenshots
         run: |
           mkdir -p screenshots
           UDID=$(xcrun simctl list devices available | grep -E 'iPhone 16 Pro \(' | head -1 | grep -oE '[0-9A-F-]{36}')
-          echo "device $UDID"
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           APP=$(find build/Build/Products -name '*.app' -path '*iphonesimulator*' -maxdepth 3 | head -1)
@@ -34,8 +38,28 @@ jobs:
           shot e-history-seeded -aurinkSkipOnboarding YES -aurinkSeed YES -aurinkTab history
           shot e-settings -aurinkSkipOnboarding YES -aurinkTab settings
           shot e-models -aurinkSkipOnboarding YES -aurinkTab settings -aurinkModels YES
+          xcrun simctl launch "$UDID" com.example.aurink.ios
+          sleep 5
+          xcrun simctl io "$UDID" screenshot screenshots/d-ios-empty.png
+          xcrun simctl terminate "$UDID" com.example.aurink.ios
+          xcrun simctl launch "$UDID" com.example.aurink.ios -aurinkMeetingDemo 1
+          sleep 5
+          xcrun simctl io "$UDID" screenshot screenshots/d-ios-transcript.png
+          xcrun simctl terminate "$UDID" com.example.aurink.ios
+          xcrun simctl launch "$UDID" com.example.aurink.ios -aurinkMeetingDemo 2
+          sleep 5
+          xcrun simctl io "$UDID" screenshot screenshots/d-ios-summary.png
+      - name: Build and screenshot macOS
+        continue-on-error: true
+        run: |
+          xcodebuild -project Aurink.xcodeproj -scheme Aurink-macOS -destination 'platform=macOS' -derivedDataPath buildmac CODE_SIGNING_ALLOWED=NO build
+          APP=$(find buildmac/Build/Products -name '*.app' -maxdepth 3 | head -1)
+          open -n "$APP" --args -aurinkMeetingDemo 2
+          sleep 8
+          screencapture -x screenshots/d-mac-summary.png
       - name: Commit
         run: |
+          git checkout -- iOS macOS
           git config user.name "github-actions"
           git config user.email "actions@users.noreply.github.com"
           git add screenshots
