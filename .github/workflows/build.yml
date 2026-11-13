@@ -65,7 +65,7 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: Keyword layers: homophone false positives, gate, post-check, timings
+      - name: Keyword layers self-test (homophone false positives, gate, post-check, timings)
         run: |
           swiftc -swift-version 5 -O -o kwtest Shared/Pipeline/KeywordLayers.swift Tests/KeywordSelfTest/main.swift
           ./kwtest
