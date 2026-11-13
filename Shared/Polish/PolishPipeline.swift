@@ -93,7 +93,7 @@ final class PolishModel {
         let keywords = KeywordList.parse(settings.keywords)
         if settings.keywordCorrection, !keywords.isEmpty {
             let t0 = Date()
-            let c = KeywordCorrector.correct(raw, keywords: keywords)
+            let c = KeywordLayer.correct(raw, keywords: keywords)
             timings.correctionMs = Date().timeIntervalSince(t0) * 1000
             corrected = c.text
             keywordChanges = c.changes
@@ -140,6 +140,7 @@ final class PolishModel {
             r.text.replaceSubrange(range, with: change.original)
             refineResult = r
         }
+        KeywordLayer.learn(original: change.original, keyword: change.keyword)
         keywordChanges.remove(at: i)
     }
 
