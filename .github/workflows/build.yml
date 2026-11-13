@@ -2,6 +2,8 @@ name: build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [integration]
 
 permissions:
   contents: write
@@ -41,6 +43,12 @@ jobs:
             destination: platform=macOS
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch whisper.xcframework
+        run: |
+          sh scripts/fetch-whisper.sh
+          ls Vendor/whisper.xcframework
+          find Vendor/whisper.xcframework -maxdepth 3 -name "*.a" -o -maxdepth 3 -name "whisper" -type f | head
+          for f in $(find Vendor/whisper.xcframework -maxdepth 3 -type f \( -name whisper -o -name "*.a" \)); do echo "$f"; lipo -info "$f" || true; file "$f"; done
       - name: Xcode version
         run: xcodebuild -version
       - name: Build ${{ matrix.scheme }}
@@ -50,26 +58,6 @@ jobs:
             -destination "${{ matrix.destination }}" \
             CODE_SIGNING_ALLOWED=NO \
             build
-
-  keyboard-render:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - name: Render keyboard states
-        run: |
-          mkdir -p build-c && cd build-c
-          sed 's/^import UIKit/import Foundation/' ../iOSKeyboard/KeyboardSession.swift > KeyboardSession.swift
-          swiftc -o snap ../Shared/Theme.swift ../Shared/Components.swift ../Shared/KeyboardBridge/AurinkBridge.swift \
-            KeyboardSession.swift ../iOSKeyboard/KeyboardSessionView.swift ../slice-c-notes/snapshot/main.swift
-          ./snap
-          mkdir -p ../screenshots/slice-c && cp out/*.png ../screenshots/slice-c/
-      - name: Commit
-        run: |
-          git config user.name "github-actions"
-          git config user.email "actions@users.noreply.github.com"
-          git add screenshots
-          git commit -m "slice-c: keyboard state renders" || echo "nothing new to commit"
-          git push || true
 
   keyword-selftest:
     runs-on: macos-15
