@@ -52,7 +52,7 @@ struct MacRootView: View {
             Group {
                 switch tab {
                 case .record: RecordingScreen(model: model, hint: "⌥ Space", onStop: { tab = .result })
-                case .result: ResultScreen(onAction: { _ in tab = .record })
+                case .result: ResultScreen(model: AurinkPipeline.shared.polish, onAction: { _ in tab = .record })
                 case .history: HistoryScreen()
                 case .meeting: MeetingScreen()
                 case .settings: SettingsScreen()
@@ -63,6 +63,7 @@ struct MacRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
+        .task { AurinkPipeline.shared.attach(model) }
     }
 }
 

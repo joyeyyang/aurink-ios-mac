@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct AurinkMacApp: App {
-    @State private var model = RecorderModel()
+    @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
 
     var body: some Scene {
         WindowGroup("Aurink 聽筆") {

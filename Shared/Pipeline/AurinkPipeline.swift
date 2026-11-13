@@ -1,0 +1,42 @@
+import Foundation
+import Observation
+
+/// Wires the layers together: recorder -> keyword correction -> keyword hints + polish ->
+/// post-check -> history -> result screen. The layers live in PolishModel (correction, hints,
+/// post-check, undo) and KeywordLayers.swift; each has its own switch in SettingsStore.
+@MainActor @Observable
+final class AurinkPipeline {
+    static let shared = AurinkPipeline()
+
+    /// The one PolishModel the result screens and the keyboard bridge share.
+    let polish = PolishModel()
+    @ObservationIgnored private var inflight: Task<String, Never>?
+
+    /// Call once per recorder, at the app root.
+    func attach(_ recorder: RecorderModel) {
+        recorder.onResult = { [weak self] result in
+            _ = self?.start(result)
+        }
+        polish.onRecord = { record in
+            HistoryStore.shared.add(
+                text: record.polished, raw: record.raw, kind: .plain, duration: record.audioDuration
+            )
+        }
+    }
+
+    @discardableResult
+    func start(_ result: RecordingResult) -> Task<String, Never> {
+        let task = Task { @MainActor in
+            await self.polish.polish(raw: result.rawText, audioDuration: result.duration)
+            return self.polish.result?.text ?? result.rawText
+        }
+        inflight = task
+        return task
+    }
+
+    /// Final text of the take in flight (used by the keyboard bridge). Empty if none.
+    func finalText() async -> String {
+        guard let task = inflight else { return "" }
+        return await task.value
+    }
+}

@@ -15,10 +15,22 @@ enum AppTab: CaseIterable {
 /// iPhone shell. Everything is flexible: stacks, spacers and safe areas, no fixed device size,
 /// so it adapts from iPhone SE to Pro Max (tuned on 393 x 852 pt, iPhone 15 Pro).
 struct RootView: View {
-    @State private var tab: AppTab = .record
-    @State private var model = RecorderModel()
+    @State private var tab: AppTab = RootView.launchTab()
+    @State private var showOnboarding = false
+    @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
+    @State private var keyboardHost: KeyboardSessionHost?
     @State private var showResult = false
     @State private var showKeyboard = false
+
+    /// Debug launch arguments (used by the simulator screenshot workflow): -aurinkTab history|meeting|settings
+    private static func launchTab() -> AppTab {
+        switch UserDefaults.standard.string(forKey: "aurinkTab") {
+        case "history": return .history
+        case "meeting": return .meeting
+        case "settings": return .settings
+        default: return .record
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,6 +60,23 @@ struct RootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+        .task {
+            AurinkPipeline.shared.attach(model)
+            let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
+                recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))
+            host.activate()
+            keyboardHost = host
+            let args = UserDefaults.standard
+            if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
+            HistoryStore.shared.prune(keepDays: SettingsStore.shared.keepDays)
+            if args.bool(forKey: "aurinkOnboarding") || (!SettingsStore.shared.onboardingDone && !args.bool(forKey: "aurinkSkipOnboarding")) {
+                showOnboarding = true
+            }
+        }
+        .onOpenURL { keyboardHost?.handle(url: $0) }
+        .fullScreenCover(isPresented: $showOnboarding) {
+            OnboardingView(onFinish: { showOnboarding = false })
+        }
         .sheet(isPresented: $showResult) {
             ResultSheet(onClose: { showResult = false })
                 .presentationDetents([.large])
@@ -121,7 +150,7 @@ struct ResultSheet: View {
                     .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
             }
             .padding(.top, 24)
-            ResultScreen(onAction: { _ in onClose() })
+            ResultScreen(model: AurinkPipeline.shared.polish, onAction: { _ in onClose() })
                 .padding(.bottom, 12)
         }
         .padding(.horizontal, 22)

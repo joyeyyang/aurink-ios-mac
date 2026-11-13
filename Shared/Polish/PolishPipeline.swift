@@ -1,0 +1,269 @@
+import Foundation
+import Observation
+
+/// One finished run, handed to history storage (slice E) via `PolishModel.onRecord`.
+struct PolishRecord: Identifiable, Equatable, Codable, Sendable {
+    var id: UUID
+    var date: Date
+    var raw: String
+    var polished: String
+    var modeDescription: String
+    var engineName: String
+    var usedFallback: Bool
+    var audioDuration: Double?
+    var elapsed: Double
+}
+
+/// The glue between ASR text and the result screen.
+///
+/// Flow: the recorder flow (slices A/C) calls `polish(raw:audioDuration:)` with
+/// the ASR transcript; the model parses a spoken translation command, picks the
+/// GGUF engine when a bridge + model exist and rules otherwise, runs it, and the
+/// result screen redraws. Storage (E) observes via `onRecord`; the shell (E)
+/// owns the single instance and passes it to `ResultScreen(model:)`.
+@MainActor @Observable
+final class PolishModel {
+    enum Phase: Sendable {
+        case idle
+        case working
+        case done
+        case failed
+    }
+
+    private(set) var phase: Phase = .idle
+    /// The ASR transcript as spoken, command included - shown in the 原文 block.
+    private(set) var rawText = ""
+    private(set) var audioDuration: TimeInterval?
+    /// The spoken command that was stripped, when one matched (e.g. 「翻成英文」).
+    private(set) var lastCommand: String?
+    private(set) var failure: String?
+
+    /// Register the polish pass writes in; the settings screen (slice E) sets it
+    /// through `setTone`, which also persists the choice for the next launch.
+    private(set) var tone: PolishTone
+    /// Hotwords / names forwarded into the model prompt.
+    var keywordsHint = ""
+    /// Substitutions made by the keyword layers in the last run; each can be undone.
+    private(set) var keywordChanges: [KeywordChange] = []
+    /// Milliseconds spent per layer in the last run.
+    private(set) var timings = StageTimings()
+    /// Slice E: persist these into history. Called once per finished run.
+    var onRecord: ((PolishRecord) -> Void)?
+
+    private var refineResult: PolishResult?
+    private var translations: [PolishLanguage: PolishResult] = [:]
+    private(set) var showingTranslation: PolishLanguage?
+    private var workingText = ""
+    private var lastMode: PolishMode = .refine(.normal)
+
+    private let llama: LlamaPolishEngine
+    private let fallback = FallbackPolishEngine()
+
+    init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
+        llama = LlamaPolishEngine(bridge: bridge, locator: locator)
+        let saved = UserDefaults(suiteName: PolishModelLocator.suiteName)?
+            .string(forKey: "aurink.polish.tone")
+        tone = PolishTone(raw: saved)
+    }
+
+    /// The result to display: the translation while one is selected, else the refine.
+    var result: PolishResult? {
+        if let lang = showingTranslation { return translations[lang] ?? refineResult }
+        return refineResult
+    }
+
+    func setTone(_ newTone: PolishTone) {
+        tone = newTone
+        UserDefaults(suiteName: PolishModelLocator.suiteName)?
+            .set(newTone.rawValue, forKey: "aurink.polish.tone")
+    }
+
+    /// Entry point for the recorder flow: ASR text in, pipeline runs.
+    func polish(raw: String, audioDuration: TimeInterval? = nil) async {
+        rawText = raw
+        self.audioDuration = audioDuration
+        refineResult = nil
+        translations = [:]
+        showingTranslation = nil
+        failure = nil
+        keywordChanges = []
+        timings = StageTimings()
+        var corrected = raw
+        let settings = SettingsStore.shared
+        let keywords = KeywordList.parse(settings.keywords)
+        if settings.keywordCorrection, !keywords.isEmpty {
+            let t0 = Date()
+            let c = KeywordCorrector.correct(raw, keywords: keywords)
+            timings.correctionMs = Date().timeIntervalSince(t0) * 1000
+            corrected = c.text
+            keywordChanges = c.changes
+        }
+        let parsed = PolishCommand.parse(corrected, defaultMode: .refine(tone))
+        workingText = parsed.text
+        lastCommand = parsed.matched
+        await run(mode: parsed.mode)
+    }
+
+    /// The EN / 原文 toggle on the result screen. Cached translations do not re-run.
+    func translate(_ language: PolishLanguage) async {
+        guard !workingText.isEmpty else { return }
+        if translations[language] != nil {
+            showingTranslation = language
+            return
+        }
+        await run(mode: .translate(language))
+    }
+
+    func showOriginal() { showingTranslation = nil }
+
+    func retry() async { await run(mode: lastMode) }
+
+    func reset() {
+        phase = .idle
+        rawText = ""
+        workingText = ""
+        audioDuration = nil
+        lastCommand = nil
+        failure = nil
+        refineResult = nil
+        translations = [:]
+        showingTranslation = nil
+        keywordChanges = []
+        timings = StageTimings()
+    }
+
+    /// Puts back what the speaker said at one keyword substitution.
+    func undoKeywordChange(_ id: UUID) {
+        guard let i = keywordChanges.firstIndex(where: { $0.id == id }) else { return }
+        let change = keywordChanges[i]
+        if var r = refineResult, let range = r.text.range(of: change.keyword) {
+            r.text.replaceSubrange(range, with: change.original)
+            refineResult = r
+        }
+        keywordChanges.remove(at: i)
+    }
+
+    // MARK: - engine run
+
+    private func run(mode: PolishMode) async {
+        let text = workingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            phase = .failed
+            failure = "沒有辨識到語音內容"
+            return
+        }
+        phase = .working
+        failure = nil
+        lastMode = mode
+        let settings = SettingsStore.shared
+        let keywords = KeywordList.parse(settings.keywords)
+        var hint = keywordsHint
+        var injecting = false
+        if settings.keywordInjection, !keywords.isEmpty, case .refine = mode {
+            let t0 = Date()
+            let gated = KeywordInjector.gate(text: text, keywords: keywords)
+            timings.gateMs = Date().timeIntervalSince(t0) * 1000
+            if !gated.isEmpty {
+                hint = KeywordInjector.promptLine(gated)
+                injecting = true
+            }
+        }
+        let request = PolishRequest(
+            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
+        )
+        let engine: any PolishEngine
+        if llama.isAvailable && settings.polishWithModel {
+            engine = llama
+        } else {
+            engine = fallback
+        }
+        do {
+            var result = try await engine.polish(request)
+            timings.polishMs = result.elapsed * 1000
+            if injecting, !result.usedFallback {
+                let t1 = Date()
+                let check = KeywordPostCheck.verify(input: text, output: result.text, keywords: keywords)
+                timings.checkMs = Date().timeIntervalSince(t1) * 1000
+                if check.rejected {
+                    var fb = try await fallback.polish(PolishRequest(text: text, mode: mode, audioDuration: audioDuration))
+                    fb.caveat = "模型改動了關鍵字,已撤回,改用規則潤飾"
+                    result = fb
+                } else {
+                    result.text = check.text
+                    keywordChanges += check.changes
+                }
+            }
+            finish(result, mode: mode)
+        } catch let error as PolishEngineError {
+            await recover(error, request: request, mode: mode)
+        } catch {
+            phase = .failed
+            failure = String(describing: error)
+        }
+    }
+
+    private func recover(_ error: PolishEngineError, request: PolishRequest, mode: PolishMode) async {
+        switch error {
+        case .emptyInput:
+            phase = .failed
+            failure = "沒有辨識到語音內容"
+        case .engineUnavailable(let reason):
+            if case .translate = mode {
+                // Never fake a translation: show the raw text with the reason.
+                finish(PolishResult(
+                    text: request.text, mode: mode, engineName: fallback.displayName,
+                    usedFallback: true, removedFillers: 0, sentenceBreaks: 0,
+                    elapsed: 0, caveat: "\(reason)\u{FF0C}\u{5148}\u{986f}\u{793a}\u{539f}\u{6587}"
+                ), mode: mode)
+            } else {
+                await fallbackWithCaveat("\u{6a21}\u{578b}\u{66ab}\u{4e0d}\u{53ef}\u{7528}\u{FF0C}\u{4ee5}\u{898f}\u{5247}\u{6f64}\u{98fe}", request: request, mode: mode)
+            }
+        case .modelNotInstalled:
+            if case .translate(let language) = mode {
+                finish(PolishResult(
+                    text: request.text, mode: mode, engineName: fallback.displayName,
+                    usedFallback: true, removedFillers: 0, sentenceBreaks: 0,
+                    elapsed: 0, caveat: "\u{5c1a}\u{672a}\u{4e0b}\u{8f09}\u{6a21}\u{578b}\u{FF0C}\u{7121}\u{6cd5}\u{7ffb}\u{8b6f}\u{6210}\(language.label)\u{FF0C}\u{5148}\u{986f}\u{793a}\u{539f}\u{6587}"
+                ), mode: mode)
+            } else {
+                await fallbackWithCaveat("\u{5c1a}\u{672a}\u{4e0b}\u{8f09}\u{6a21}\u{578b}\u{FF0C}\u{4ee5}\u{898f}\u{5247}\u{6f64}\u{98fe}", request: request, mode: mode)
+            }
+        case .inferenceFailed(let message):
+            await fallbackWithCaveat("模型推論失敗\u{FF0C}改用規則潤飾 (\(message))", request: request, mode: mode)
+        }
+    }
+
+    private func fallbackWithCaveat(_ caveat: String, request: PolishRequest, mode: PolishMode) async {
+        do {
+            var result = try await fallback.polish(request)
+            result.caveat = caveat
+            finish(result, mode: mode)
+        } catch {
+            phase = .failed
+            failure = caveat
+        }
+    }
+
+    private func finish(_ result: PolishResult, mode: PolishMode) {
+        switch mode {
+        case .refine:
+            refineResult = result
+            showingTranslation = nil
+        case .translate(let language):
+            translations[language] = result
+            showingTranslation = language
+        }
+        phase = .done
+        onRecord?(PolishRecord(
+            id: UUID(),
+            date: Date(),
+            raw: rawText,
+            polished: result.text,
+            modeDescription: result.mode.description,
+            engineName: result.engineName,
+            usedFallback: result.usedFallback,
+            audioDuration: audioDuration,
+            elapsed: result.elapsed
+        ))
+    }
+}

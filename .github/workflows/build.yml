@@ -3,6 +3,9 @@ name: build
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   keywords-selftest:
     runs-on: macos-15
@@ -14,6 +17,17 @@ jobs:
             Shared/Keywords/*.swift \
             Tests/KeywordsSelfTest/main.swift
           ./keywordstest
+  store-selftest:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Store logic self-test (history, settings, model manager)
+        run: |
+          swiftc -swift-version 5 -o storetest \
+            Shared/Store/AppPaths.swift Shared/Store/HistoryStore.swift Shared/Store/SettingsStore.swift \
+            Shared/Store/ModelManager.swift Shared/Store/PermissionModel.swift \
+            Tests/StoreSelfTest/main.swift
+          ./storetest
 
   build:
     runs-on: macos-15
@@ -36,3 +50,32 @@ jobs:
             -destination "${{ matrix.destination }}" \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+  keyboard-render:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render keyboard states
+        run: |
+          mkdir -p build-c && cd build-c
+          sed 's/^import UIKit/import Foundation/' ../iOSKeyboard/KeyboardSession.swift > KeyboardSession.swift
+          swiftc -o snap ../Shared/Theme.swift ../Shared/Components.swift ../Shared/KeyboardBridge/AurinkBridge.swift \
+            KeyboardSession.swift ../iOSKeyboard/KeyboardSessionView.swift ../slice-c-notes/snapshot/main.swift
+          ./snap
+          mkdir -p ../screenshots/slice-c && cp out/*.png ../screenshots/slice-c/
+      - name: Commit
+        run: |
+          git config user.name "github-actions"
+          git config user.email "actions@users.noreply.github.com"
+          git add screenshots
+          git commit -m "slice-c: keyboard state renders" || echo "nothing new to commit"
+          git push || true
+
+  keyword-selftest:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keyword layers self-test (homophone false positives, gate, post-check, timings)
+        run: |
+          swiftc -swift-version 5 -O -o kwtest Shared/Pipeline/KeywordLayers.swift Tests/KeywordSelfTest/main.swift
+          ./kwtest
