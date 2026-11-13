@@ -19,6 +19,14 @@ final class SettingsStore {
     var autoPaste: Bool { didSet { defaults.set(autoPaste, forKey: "autoPaste") } }
     /// Chosen polish model (ModelSpec.id). Slice B reads this.
     var llmModelID: String { didSet { defaults.set(llmModelID, forKey: "llmModelID") } }
+    /// Layer 1: pinyin post-correction of the ASR text with the keyword list.
+    var keywordCorrection: Bool { didSet { defaults.set(keywordCorrection, forKey: "keywordCorrection") } }
+    /// Layer 2: matching keywords are given to the polish model as hints, then checked.
+    var keywordInjection: Bool { didSet { defaults.set(keywordInjection, forKey: "keywordInjection") } }
+    /// Layer 3: the on-device polish model itself (off = rules only).
+    var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
+    /// One keyword per line (or comma separated).
+    var keywords: String { didSet { defaults.set(keywords, forKey: "keywords") } }
     var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
 
     init(defaults: UserDefaults = AppPaths.defaults) {
@@ -30,6 +38,10 @@ final class SettingsStore {
         autoPaste = defaults.object(forKey: "autoPaste") == nil ? true : defaults.bool(forKey: "autoPaste")
         llmModelID = defaults.string(forKey: "llmModelID") ?? ModelCatalog.defaultLLMID
         onboardingDone = defaults.bool(forKey: "onboardingDone")
+        keywordCorrection = defaults.object(forKey: "keywordCorrection") == nil ? true : defaults.bool(forKey: "keywordCorrection")
+        keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
+        polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")
+        keywords = defaults.string(forKey: "keywords") ?? ""
     }
 
     /// 0 means keep forever.
