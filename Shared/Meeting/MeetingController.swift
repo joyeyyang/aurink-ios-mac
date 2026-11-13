@@ -20,7 +20,7 @@ final class MeetingController {
     private var resumedAt: Date?
     private var banked: TimeInterval = 0
 
-    init(store: MeetingStore = MeetingStore()) { self.store = store }
+    init(store: MeetingStore? = nil) { self.store = store ?? MeetingStore() }
 
     var segments: [MeetingSegment] { session?.segments ?? [] }
     var speakerCount: Int { Set(segments.map(\.speaker)).count }
