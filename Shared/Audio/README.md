@@ -26,6 +26,17 @@ point; everything else in this folder is machinery behind it.
 - **Not here yet**: the sherpa-onnx bridge (`SherpaASREngine` throws
   `notInstalled`). The hushkey Rust core is a separate port.
 
+## ASR model (decided 2026-11-13, user)
+
+Dolphin base int8 via sherpa-onnx — `asr/dolphin/model.int8.onnx`
+(103,729,802 B ≈ 99 MB) + `asr/dolphin/tokens.txt` (504,662 B), from
+`sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02.tar.bz2`
+(k2-fsa releases). CTC multi-lang: 40 Eastern languages, 22 Chinese
+dialects incl. Minnan and zh-TW, Apache 2.0. Not SenseVoice, not LFM3.
+The engine stays swappable behind the `ASREngine` protocol; hushkey's
+manifest records Dolphin going incoherent on real dictations (2026-10-25),
+so re-measure on real iPhone audio before shipping.
+
 ## Cross-slice needs (do not edit other slices' files)
 
 **Info.plist / signing (slice E)** — recording crashes without these:
