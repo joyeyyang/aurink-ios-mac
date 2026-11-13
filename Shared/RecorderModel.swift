@@ -1,31 +1,235 @@
-import SwiftUI
+import AVFoundation
 import Observation
+import OSLog
+import SwiftUI
 
-/// UI-only stand-in for the recorder: a clock that ticks while "recording".
-/// There is no audio, ASR or LLM here.
+/// The real recorder: microphone → 16 kHz mono → ASR engine → result, with a
+/// WAV spool on disk and trailing-silence auto-stop. Owned by slice A; the UI
+/// contract lives in `Shared/Audio/RecordingProtocol.swift`.
+///
+/// Same call sites as the old UI-only clock (`RecorderModel()`, `isRecording`,
+/// `elapsed`, `toggle()`, `start()`, `stop()`), so the existing screens work
+/// unchanged. Audio capture is real on device and in the simulator; the
+/// transcript is empty until the sherpa-onnx bridge lands — the stub engine
+/// never invents text.
+///
+/// Everything public is MainActor; engine and spool calls are funnelled
+/// through `work` so a slow `stopAndDecode()` never stalls the UI.
 @MainActor @Observable
 final class RecorderModel {
-    var isRecording = false
-    var elapsed: TimeInterval = 0
-    private var ticker: Task<Void, Never>?
+    private static let log = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "app.aurink", category: "audio"
+    )
+
+    // MARK: contract (RecordingControlling)
+
+    private(set) var phase: RecorderPhase = .idle
+    private(set) var elapsed: TimeInterval = 0
+    private(set) var level: Float = 0
+    private(set) var partialText: String = ""
+    private(set) var lastResult: RecordingResult?
+    var onResult: ((RecordingResult) -> Void)?
+
+    var isRecording: Bool { phase == .recording }
+
+    // MARK: knobs (slice E binds these into settings)
+
+    /// Auto-stop after `silenceTimeout` of quiet once `minSpeech` was said.
+    /// See SilenceMonitor for why the defaults are generous.
+    var silenceStopEnabled = true
+    var silenceTimeout: TimeInterval = 1.5
+    var minSpeech: TimeInterval = 0.4
+    /// Hard ceiling on one take, whatever the speech looks like.
+    var maxDuration: TimeInterval = 120
+    /// Keep each take on disk as a 16 kHz WAV.
+    var spoolToDisk = true
+
+    // MARK: internals
+
+    @ObservationIgnored private let engine: any ASREngine
+    @ObservationIgnored private let modelsDirectory: URL?
+    @ObservationIgnored private let work = DispatchQueue(label: "app.aurink.audio", qos: .userInitiated)
+    @ObservationIgnored private var mic: MicCapture?
+    @ObservationIgnored private var spool: AudioSpool?
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var silence = SilenceMonitor()
+    @ObservationIgnored private var startedAt: Date?
+
+    init(engine: (any ASREngine)? = nil, modelsDirectory: URL? = nil) {
+        self.engine = engine ?? ASREngineFactory.makeDefault()
+        self.modelsDirectory = modelsDirectory
+    }
+
+    // No deinit cleanup: RecorderModel is app-lifetime at every call site,
+    // and a nonisolated deinit may not touch MainActor state.
+
+    // MARK: start / stop
 
     func toggle() { isRecording ? stop() : start() }
 
     func start() {
+        guard phase == .idle || phase.isFailure else { return }
+        phase = .preparing
         elapsed = 0
-        isRecording = true
-        ticker?.cancel()
-        ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                self?.elapsed += 0.1
+        level = 0
+        partialText = ""
+        Task { @MainActor in
+            let granted = await Self.requestMicPermission()
+            // cancel() may have run while the prompt was up.
+            guard phase == .preparing else { return }
+            guard granted else {
+                phase = .failed("需要麥克風權限。請到「設定」開啟 Aurink 的麥克風。")
+                return
+            }
+            beginCapture()
+        }
+    }
+
+    /// Ends the take and transcribes. `reason` is for the log: "" is the user
+    /// pressing stop, anything else is the app deciding (silence, ceiling).
+    func stop(reason: String = "") {
+        guard phase == .recording else { return }
+        endCapture()
+        phase = .transcribing
+
+        let started = startedAt ?? Date()
+        let duration = elapsed
+        let wavURL = spoolToDisk ? spool?.url : nil
+        work.async { [engine = self.engine, spool = self.spool] in
+            let raw: String
+            do {
+                raw = try engine.stopAndDecode()
+            } catch {
+                Self.log.error("decode failed: \(error.localizedDescription, privacy: .public)")
+                raw = ""
+            }
+            spool?.close()
+            AudioSpool.prune()
+            Task { @MainActor in
+                let result = RecordingResult(
+                    id: UUID(), startedAt: started, duration: duration,
+                    rawText: raw, wavURL: wavURL
+                )
+                self.lastResult = result
+                self.partialText = ""
+                self.phase = .idle
+                if !reason.isEmpty {
+                    Self.log.notice("recording ended by app: \(reason, privacy: .public)")
+                }
+                self.onResult?(result)
             }
         }
     }
 
-    func stop() {
-        isRecording = false
+    func cancel() {
+        guard phase == .recording || phase == .preparing else { return }
+        endCapture()
+        let spool = self.spool
+        self.spool = nil
+        work.async {
+            spool?.discard()
+        }
+        phase = .idle
+        partialText = ""
+    }
+
+    // MARK: capture plumbing
+
+    private func beginCapture() {
+        let mic = MicCapture()
+        do {
+            try mic.start()
+        } catch {
+            phase = .failed(error.localizedDescription)
+            return
+        }
+        self.mic = mic
+        startedAt = Date()
+        silence.reset()
+        silence.timeout = silenceTimeout
+        silence.minSpeech = minSpeech
+        if spoolToDisk {
+            spool = try? AudioSpool()
+        }
+
+        // Capture the worker, engine and spool as locals so the audio-thread
+        // closures never touch MainActor state off the main actor.
+        let work = self.work
+        let engine = self.engine
+        let spool = self.spool
+        mic.onLevel = { [weak self] l in
+            Task { @MainActor [weak self] in self?.didUpdateLevel(l) }
+        }
+        mic.onSamples = { samples in
+            work.async {
+                engine.submit(samples)
+                spool?.append(samples)
+                let partial = engine.peekPartial()
+                if !partial.isEmpty {
+                    Task { @MainActor [weak self] in self?.partialText = partial }
+                }
+            }
+        }
+
+        work.async { [engine, modelsDirectory = self.modelsDirectory] in
+            do {
+                try engine.load(models: modelsDirectory)
+                try engine.start()
+            } catch {
+                Self.log.error("asr engine failed to start: \(error.localizedDescription, privacy: .public)")
+                // The take continues: the audio and WAV are still real, only
+                // the transcript will be empty. Surfaced as empty rawText.
+            }
+        }
+
+        phase = .recording
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.elapsed += 0.1
+                if self.elapsed >= self.maxDuration {
+                    self.stop(reason: "達到單次錄音上限 \(Int(self.maxDuration)) 秒")
+                    return
+                }
+            }
+        }
+    }
+
+    private func endCapture() {
         ticker?.cancel()
         ticker = nil
+        let mic = self.mic
+        self.mic = nil
+        mic?.onSamples = nil
+        mic?.onLevel = nil
+        mic?.stop()
+        level = 0
+    }
+
+    private func didUpdateLevel(_ l: Float) {
+        level = l
+        guard phase == .recording, silenceStopEnabled else { return }
+        if silence.ingest(level: l) {
+            stop(reason: "靜音 \(silenceTimeout) 秒自動停止")
+        }
+    }
+
+    private static func requestMicPermission() async -> Bool {
+        await withCheckedContinuation { continuation in
+            AVAudioApplication.requestRecordPermission { granted in
+                continuation.resume(returning: granted)
+            }
+        }
     }
 }
+
+private extension RecorderPhase {
+    var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
+}
+
+extension RecorderModel: RecordingControlling {}
