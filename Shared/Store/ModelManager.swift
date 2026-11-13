@@ -1,0 +1,250 @@
+import Foundation
+import CryptoKit
+import Observation
+
+struct ModelSpec: Identifiable, Hashable {
+    enum Role: String { case asr, llm }
+    let id: String
+    let role: Role
+    let title: String
+    let summary: String
+    let url: URL
+    /// Path under the models directory.
+    let file: String
+    let bytes: Int64
+    let sha256: String
+    /// Needed for the app to work (not optional).
+    let required: Bool
+}
+
+/// Models and sizes come from hushkey's models/manifest.json (download = true entries, plus the LLM choices).
+enum ModelCatalog {
+    static let defaultLLMID = "llm-qwen3.5-2b-q4-k-m"
+
+    static let all: [ModelSpec] = [
+        ModelSpec(id: "asr-sensevoice-small-int8", role: .asr, title: "語音辨識 SenseVoice",
+                  summary: "中 / 英 / 日 / 韓 / 粵,228 MB",
+                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx")!,
+                  file: "asr/model.int8.onnx", bytes: 239_233_841,
+                  sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51", required: true),
+        ModelSpec(id: "asr-sensevoice-tokens", role: .asr, title: "辨識字典檔",
+                  summary: "要跟辨識模型放在一起,300 KB",
+                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt")!,
+                  file: "asr/tokens.txt", bytes: 315_894,
+                  sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc", required: true),
+        ModelSpec(id: "llm-qwen3.5-2b-q4-k-m", role: .llm, title: "潤飾 Qwen3.5 2B · Q4",
+                  summary: "預設,品質與記憶體的平衡點,1.2 GB",
+                  url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf")!,
+                  file: "llm/Qwen3.5-2B-Q4_K_M.gguf", bytes: 1_280_835_840,
+                  sha256: "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223", required: true),
+        ModelSpec(id: "llm-qwen3.5-0.8b-q4-k-m", role: .llm, title: "潤飾 Qwen3.5 0.8B · Q4",
+                  summary: "最省記憶體,會議摘要較粗,508 MB",
+                  url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf")!,
+                  file: "llm/Qwen3.5-0.8B-Q4_K_M.gguf", bytes: 532_517_120,
+                  sha256: "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517", required: false),
+        ModelSpec(id: "llm-qwen3.5-2b-q5-k-m", role: .llm, title: "潤飾 Qwen3.5 2B · Q5",
+                  summary: "檔案較大,品質略好,速度略慢,1.4 GB",
+                  url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q5_K_M.gguf")!,
+                  file: "llm/Qwen3.5-2B-Q5_K_M.gguf", bytes: 1_435_238_656,
+                  sha256: "1885b3a9195f8cc09da9a7a7a75afdc1e8d5cbf9fc4a499c3961dddea37098ac", required: false),
+        ModelSpec(id: "llm-qwen3.5-4b-q4-k-m", role: .llm, title: "潤飾 Qwen3.5 4B · Q4",
+                  summary: "品質最好,需要明顯更多記憶體,2.6 GB",
+                  url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf")!,
+                  file: "llm/Qwen3.5-4B-Q4_K_M.gguf", bytes: 2_740_937_888,
+                  sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", required: false),
+    ]
+
+    static func spec(_ id: String) -> ModelSpec? { all.first { $0.id == id } }
+}
+
+enum ModelStatus: Equatable {
+    case notDownloaded
+    case downloading(Double)
+    case verifying
+    case ready
+    case failed(String)
+}
+
+/// Download and delete only. Loading models into memory is slices A and B.
+@MainActor @Observable
+final class ModelManager {
+    static let shared = ModelManager()
+
+    private(set) var status: [String: ModelStatus] = [:]
+    @ObservationIgnored private var sessions: [String: URLSession] = [:]
+    @ObservationIgnored private var tasks: [String: URLSessionDownloadTask] = [:]
+    @ObservationIgnored private let rootProvider: () -> URL
+
+    init(root: @escaping () -> URL = { AppPaths.modelsDir }) {
+        self.rootProvider = root
+        refresh()
+    }
+
+    func fileURL(_ spec: ModelSpec) -> URL { rootProvider().appendingPathComponent(spec.file) }
+
+    func status(of spec: ModelSpec) -> ModelStatus { status[spec.id] ?? .notDownloaded }
+
+    /// Re-reads the disk. A file counts as ready when its size matches the manifest.
+    func refresh() {
+        for spec in ModelCatalog.all {
+            switch status[spec.id] {
+            case .downloading?, .verifying?: continue
+            default: break
+            }
+            let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL(spec).path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value
+            status[spec.id] = (size == spec.bytes) ? .ready : .notDownloaded
+        }
+    }
+
+    func isReady(_ id: String) -> Bool {
+        guard let s = ModelCatalog.spec(id) else { return false }
+        return status(of: s) == .ready
+    }
+
+    /// Speech model (weights + tokens) present.
+    var asrReady: Bool { ModelCatalog.all.filter { $0.role == .asr }.allSatisfy { status(of: $0) == .ready } }
+
+    /// Local path of the selected polish model, nil when not downloaded. Slice B reads this.
+    func llmPath(selectedID: String) -> URL? {
+        guard let s = ModelCatalog.spec(selectedID), s.role == .llm, status(of: s) == .ready else { return nil }
+        return fileURL(s)
+    }
+
+    var asrDirectory: URL { rootProvider().appendingPathComponent("asr", isDirectory: true) }
+
+    func download(_ spec: ModelSpec) {
+        switch status(of: spec) {
+        case .downloading, .verifying, .ready: return
+        default: break
+        }
+        status[spec.id] = .downloading(0)
+        let delegate = DownloadDelegate(
+            onProgress: { [weak self] p in Task { @MainActor in self?.progress(spec, p) } },
+            onFinish: { [weak self] tmp, err in Task { @MainActor in self?.finish(spec, tmp, err) } })
+        let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+        sessions[spec.id] = session
+        let task = session.downloadTask(with: spec.url)
+        tasks[spec.id] = task
+        task.resume()
+    }
+
+    /// Downloads everything the app needs (speech + the selected polish model).
+    func downloadRequired(llmID: String) {
+        for s in ModelCatalog.all where s.role == .asr || s.id == llmID { download(s) }
+    }
+
+    func cancel(_ spec: ModelSpec) {
+        tasks[spec.id]?.cancel()
+        cleanup(spec.id)
+        status[spec.id] = .notDownloaded
+    }
+
+    func delete(_ spec: ModelSpec) {
+        cancel(spec)
+        try? FileManager.default.removeItem(at: fileURL(spec))
+        status[spec.id] = .notDownloaded
+    }
+
+    private func cleanup(_ id: String) {
+        sessions[id]?.invalidateAndCancel()
+        sessions[id] = nil
+        tasks[id] = nil
+    }
+
+    private func progress(_ spec: ModelSpec, _ p: Double) {
+        if case .downloading? = status[spec.id] { status[spec.id] = .downloading(p) }
+    }
+
+    private func finish(_ spec: ModelSpec, _ tmp: URL?, _ err: Error?) {
+        cleanup(spec.id)
+        guard case .downloading? = status[spec.id] else {
+            if let tmp { try? FileManager.default.removeItem(at: tmp) }
+            return
+        }
+        if let err {
+            status[spec.id] = .failed(err.localizedDescription)
+            return
+        }
+        guard let tmp else { status[spec.id] = .failed("下載失敗"); return }
+        status[spec.id] = .verifying
+        let dest = fileURL(spec)
+        let bytes = spec.bytes
+        let hash = spec.sha256
+        let id = spec.id
+        DispatchQueue.global(qos: .utility).async {
+            let result = ModelManager.verifyAndInstall(tmp: tmp, dest: dest, bytes: bytes, sha256: hash)
+            Task { @MainActor [weak self] in self?.status[id] = result ?? .ready }
+        }
+    }
+
+    /// Returns nil on success, or the failure status.
+    nonisolated static func verifyAndInstall(tmp: URL, dest: URL, bytes: Int64, sha256: String) -> ModelStatus? {
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: tmp) }
+        let attrs = try? fm.attributesOfItem(atPath: tmp.path)
+        guard (attrs?[.size] as? NSNumber)?.int64Value == bytes else { return .failed("檔案大小不符") }
+        guard let hash = sha256Hex(of: tmp), hash == sha256 else { return .failed("檢查碼不符,請重新下載") }
+        do {
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.moveItem(at: tmp, to: dest)
+            return nil
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    nonisolated static func sha256Hex(of url: URL) -> String? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = (try? h.read(upToCount: 1 << 20)) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let onProgress: @Sendable (Double) -> Void
+    let onFinish: @Sendable (URL?, Error?) -> Void
+    private var done = false
+
+    init(onProgress: @escaping @Sendable (Double) -> Void, onFinish: @escaping @Sendable (URL?, Error?) -> Void) {
+        self.onProgress = onProgress
+        self.onFinish = onFinish
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        if totalBytesExpectedToWrite > 0 { onProgress(Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard !done else { return }
+        if let http = downloadTask.response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            done = true
+            onFinish(nil, NSError(domain: "Aurink", code: http.statusCode,
+                                  userInfo: [NSLocalizedDescriptionKey: "伺服器回應 \(http.statusCode)"]))
+            return
+        }
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        do {
+            try FileManager.default.moveItem(at: location, to: tmp)
+            done = true
+            onFinish(tmp, nil)
+        } catch {
+            done = true
+            onFinish(nil, error)
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard !done, let error else { return }
+        done = true
+        onFinish(nil, error)
+    }
+}
