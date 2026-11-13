@@ -10,6 +10,7 @@ final class KeywordStore {
 
     private(set) var entries: [KeywordEntry]
     private let fileURL: URL
+    private(set) var persistenceError: String?
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -23,7 +24,11 @@ final class KeywordStore {
 
     private func save() {
         guard let data = try? JSONEncoder().encode(entries) else { return }
-        try? data.write(to: fileURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: fileURL, options: .atomic)
+            persistenceError = nil
+        } catch { persistenceError = error.localizedDescription }
     }
 
     @discardableResult
