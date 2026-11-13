@@ -22,16 +22,16 @@ enum ModelCatalog {
     static let defaultLLMID = "llm-qwen3.5-2b-q4-k-m"
 
     static let all: [ModelSpec] = [
-        ModelSpec(id: "asr-sensevoice-small-int8", role: .asr, title: "語音辨識 SenseVoice",
-                  summary: "中 / 英 / 日 / 韓 / 粵,228 MB",
-                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx")!,
-                  file: "asr/model.int8.onnx", bytes: 239_233_841,
-                  sha256: "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51", required: true),
-        ModelSpec(id: "asr-sensevoice-tokens", role: .asr, title: "辨識字典檔",
-                  summary: "要跟辨識模型放在一起,300 KB",
-                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt")!,
-                  file: "asr/tokens.txt", bytes: 315_894,
-                  sha256: "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc", required: true),
+        ModelSpec(id: "asr-dolphin-base-int8", role: .asr, title: "語音辨識 Dolphin base",
+                  summary: "40 種東方語言、22 種中文方言(含閩南語),99 MB",
+                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/model.int8.onnx")!,
+                  file: "asr/dolphin/model.int8.onnx", bytes: 103_729_802,
+                  sha256: "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76", required: true),
+        ModelSpec(id: "asr-dolphin-base-tokens", role: .asr, title: "辨識字典檔",
+                  summary: "要跟辨識模型放在一起,493 KB",
+                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/tokens.txt")!,
+                  file: "asr/dolphin/tokens.txt", bytes: 504_662,
+                  sha256: "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e", required: true),
         ModelSpec(id: "llm-qwen3.5-2b-q4-k-m", role: .llm, title: "潤飾 Qwen3.5 2B · Q4",
                   summary: "預設,品質與記憶體的平衡點,1.2 GB",
                   url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf")!,
@@ -111,7 +111,12 @@ final class ModelManager {
         return fileURL(s)
     }
 
-    var asrDirectory: URL { rootProvider().appendingPathComponent("asr", isDirectory: true) }
+    /// Folder holding the ASR model and its tokens file (the ASR engine loads from here).
+    /// To swap the speech model, change the `.asr` entries in ModelCatalog; nothing else here is model specific.
+    var asrDirectory: URL {
+        let rel = ModelCatalog.all.first { $0.role == .asr }?.file ?? "asr/model.int8.onnx"
+        return rootProvider().appendingPathComponent(rel).deletingLastPathComponent()
+    }
 
     func download(_ spec: ModelSpec) {
         switch status(of: spec) {
