@@ -1,0 +1,97 @@
+import AppKit
+import Carbon.HIToolbox
+import ApplicationServices
+
+/// Slice C (Mac): global Option+Space hotkey and paste-at-cursor.
+/// The hotkey (Carbon RegisterEventHotKey) needs no permission. Pasting by synthesizing Cmd+V
+/// needs the Accessibility permission, and does not work inside the App Sandbox.
+@MainActor
+final class MacDictationHotkey {
+    static let shared = MacDictationHotkey()
+
+    var onToggle: (() -> Void)?
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+
+    /// Register Option+Space. Returns false if another app already owns the combination.
+    @discardableResult
+    func register(onToggle: @escaping () -> Void) -> Bool {
+        self.onToggle = onToggle
+        unregister()
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
+            guard let userData else { return noErr }
+            let me = Unmanaged<MacDictationHotkey>.fromOpaque(userData).takeUnretainedValue()
+            DispatchQueue.main.async { me.onToggle?() }
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), &handlerRef)
+        guard status == noErr else { return false }
+        let id = EventHotKeyID(signature: OSType(0x41524B31) /* ARK1 */, id: 1)
+        let reg = RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
+        return reg == noErr
+    }
+
+    func unregister() {
+        if let hotKeyRef { UnregisterEventHotKey(hotKeyRef); self.hotKeyRef = nil }
+        if let handlerRef { RemoveEventHandler(handlerRef); self.handlerRef = nil }
+    }
+}
+
+enum MacPasteResult: Equatable {
+    case pasted
+    /// Accessibility not granted: text was left on the clipboard instead.
+    case needsAccessibility
+}
+
+@MainActor
+enum MacPaster {
+    static var hasAccessibility: Bool { AXIsProcessTrusted() }
+
+    /// Shows the system prompt that sends the user to Privacy & Security > Accessibility.
+    static func requestAccessibility() {
+        let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+        _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    }
+
+    static func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// Put `text` on the pasteboard and press Cmd+V in the frontmost app, then restore the old clipboard.
+    @discardableResult
+    static func paste(_ text: String) async -> MacPasteResult {
+        let pb = NSPasteboard.general
+        guard hasAccessibility else {
+            pb.clearContents(); pb.setString(text, forType: .string)
+            requestAccessibility()
+            return .needsAccessibility
+        }
+        let saved = pb.pasteboardItems?.map { item -> [NSPasteboard.PasteboardType: Data] in
+            var d: [NSPasteboard.PasteboardType: Data] = [:]
+            for t in item.types { if let data = item.data(forType: t) { d[t] = data } }
+            return d
+        } ?? []
+        pb.clearContents(); pb.setString(text, forType: .string)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        postCommandV()
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        pb.clearContents()
+        for entry in saved {
+            let item = NSPasteboardItem()
+            for (t, data) in entry { item.setData(data, forType: t) }
+            pb.writeObjects([item])
+        }
+        return .pasted
+    }
+
+    private static func postCommandV() {
+        let src = CGEventSource(stateID: .combinedSessionState)
+        let v = CGKeyCode(kVK_ANSI_V)
+        let down = CGEvent(keyboardEventSource: src, virtualKey: v, keyDown: true)
+        let up = CGEvent(keyboardEventSource: src, virtualKey: v, keyDown: false)
+        down?.flags = .maskCommand; up?.flags = .maskCommand
+        down?.post(tap: .cghidEventTap); up?.post(tap: .cghidEventTap)
+    }
+}

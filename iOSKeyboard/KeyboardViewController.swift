@@ -1,13 +1,20 @@
 import UIKit
 import SwiftUI
 
-/// Keyboard extension host. UI only: the bar records nothing and types nothing.
+/// Keyboard extension host. Mic button drives a dictation session in the Aurink app
+/// (shared via App Group + Darwin notifications) and inserts the result with textDocumentProxy.
 final class KeyboardViewController: UIInputViewController {
+    private let session = KeyboardSession()
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        let bar = KeyboardBarView(showsGlobe: needsInputModeSwitchKey, onGlobe: { [weak self] in
-            self?.advanceToNextInputMode()
-        })
+        session.insert = { [weak self] text in self?.textDocumentProxy.insertText(text) }
+        session.openURL = { [weak self] url in self?.openContainingApp(url) }
+        let bar = KeyboardSessionView(
+            session: session,
+            showsGlobe: needsInputModeSwitchKey,
+            onGlobe: { [weak self] in self?.advanceToNextInputMode() }
+        )
         let host = UIHostingController(rootView: bar)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         host.view.backgroundColor = .clear
@@ -23,5 +30,30 @@ final class KeyboardViewController: UIInputViewController {
         let height = view.heightAnchor.constraint(equalToConstant: 216)
         height.priority = .defaultHigh
         height.isActive = true
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        session.hasFullAccess = hasFullAccess
+        session.attach()   // also delivers a result that arrived while the keyboard was hidden
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        session.detach()
+    }
+
+    /// Extensions cannot call UIApplication.shared; walk the responder chain to an object that can open a URL.
+    private func openContainingApp(_ url: URL) {
+        let selector = NSSelectorFromString("openURL:")
+        var responder: UIResponder? = self
+        while let r = responder {
+            if r.responds(to: selector), !(r is UIViewController) {
+                _ = r.perform(selector, with: url)
+                return
+            }
+            responder = r.next
+        }
+        extensionContext?.open(url, completionHandler: nil)
     }
 }
