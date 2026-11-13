@@ -55,7 +55,7 @@ func check(_ ok: Bool, _ name: String) {
     // Model manager: status from disk, verify, delete
     let root = tmp.appendingPathComponent("models")
     let m = ModelManager(root: { root })
-    let tokens = ModelCatalog.spec("asr-dolphin-base-tokens")!
+    let tokens = ModelCatalog.spec("asr-whisper-cpp-small-q5")!
     check(m.status(of: tokens) == .notDownloaded && !m.asrReady, "model starts not downloaded")
     let blob = tmp.appendingPathComponent("blob")
     try? Data("hello".utf8).write(to: blob)
@@ -77,7 +77,8 @@ func check(_ ok: Bool, _ name: String) {
     check(m.status(of: tokens) == .ready, "right size is ready")
     m.delete(tokens)
     check(m.status(of: tokens) == .notDownloaded && !FileManager.default.fileExists(atPath: tokURL.path), "delete removes the file")
-    check(m.asrDirectory.path.hasSuffix("asr/dolphin"), "asr directory points at the dolphin folder")
+    check(m.asrDirectory.path.hasSuffix("asr/whisper-cpp"), "asr directory points at the whisper.cpp folder")
+    check(ModelCatalog.activeASR.count == 1 && !ModelCatalog.activeASR.contains { $0.file.hasPrefix("asr/dolphin/") }, "dolphin files do not block asrReady")
     check(m.llmPath(selectedID: ModelCatalog.defaultLLMID) == nil, "no llm path before download")
 
     try? FileManager.default.removeItem(at: tmp)
