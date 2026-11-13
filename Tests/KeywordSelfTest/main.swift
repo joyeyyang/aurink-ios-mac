@@ -6,6 +6,7 @@ func check(_ name: String, _ ok: Bool) { if !ok { failures += 1; print("FAIL \(n
 let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kw-\(UUID().uuidString).json")
 let store = KeywordStore(fileURL: tmp)
 let kws = ["聽筆", "霧峰"]
+for k in kws { _ = store.add(text: k) }
 
 // plain text with no keywords must be untouched
 for s in ["今天我們開會討論公司的公式", "至於這個問題我覺得可以", "請把繪圖和串流的部分做完"] {
