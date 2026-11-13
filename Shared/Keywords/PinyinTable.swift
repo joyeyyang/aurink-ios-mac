@@ -4,7 +4,7 @@ import Foundation
 ///
 /// The packed table (mozillazg/pinyin-data, MIT) carries every listed reading
 /// of each character, so polyphones (重/行/長/樂) match whichever reading the
-/// speaker used. `extraReadings` below adds Taiwan-standard pronunciations
+/// speaker used. `extraReadings` below adds regional/colloquial pronunciations
 /// the mainland-centric Unihan data is missing (垃圾 = lèsè, 和 = hàn, ...).
 /// Additive, never replacing: the more readings we accept, the better recall,
 /// and the guards in `KeywordCorrector` carry the precision burden.
@@ -31,7 +31,6 @@ enum PinyinTable {
         "著": [("zhe", 5), ("zhao", 2)],                 // 看著 / 著火
         "得": [("de", 5), ("dei", 3)],                   // 跑得快 / 得虧
         "沒": [("mo", 2)],                               // 沉沒
-        "俱": [("ju", 1)],                               // 俱全 jùquán (TW)
         "癌": [("yan", 2)],                              // 癌症 yánzhèng (TW)
     ]
 
