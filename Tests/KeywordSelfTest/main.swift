@@ -23,6 +23,9 @@ check("gate only matching", g.contains("聽筆") && !g.contains("Cloudflare"))
 let many = (0..<40).map { "詞語\($0)" }
 check("gate cap", KeywordInjector.gate(text: many.joined(), keywords: many).count <= 20)
 
+check("guarded keyword kept", KeywordPostCheck.keepsGuarded(output: "我用聽筆記錄", guarded: ["聽筆"]))
+check("guarded keyword dropped is caught", !KeywordPostCheck.keepsGuarded(output: "我用聽比記錄", guarded: ["聽筆"]))
+
 // timing (real measurement on this machine)
 let text = String(repeating: "我今天用聽筆做會議記錄然後整理成文件。", count: 8)
 let t0 = Date()
