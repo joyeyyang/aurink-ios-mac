@@ -60,6 +60,17 @@ final class KeywordCorrector: KeywordCorrecting {
         }
 
         var used = [Bool](repeating: false, count: chars.count)
+        // Existing correct keyword spellings are protected from competing aliases.
+        for entry in store.entries where entry.isEnabled {
+            let canonical = Array(entry.text)
+            guard !canonical.isEmpty, canonical.count <= chars.count else { continue }
+            for start in 0...(chars.count - canonical.count) {
+                let end = start + canonical.count
+                if String(chars[start..<end]) == entry.text {
+                    for offset in start..<end { used[offset] = true }
+                }
+            }
+        }
         var chosen: [Candidate] = []
         var suppressed: [SuppressedCandidate] = []
 
@@ -170,6 +181,7 @@ final class KeywordCorrector: KeywordCorrecting {
             // Literal user aliases/errors work across scripts and lengths.
             for form in entry.aliases + entry.learnedErrors where !form.isEmpty {
                 let f = Array(form)
+                if f.count == 1 && !options.allowSingleCharacter { continue }
                 guard chars.count >= f.count else { continue }
                 for start in 0...(chars.count - f.count) {
                     let end = start + f.count
