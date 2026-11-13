@@ -4,6 +4,18 @@ on:
   workflow_dispatch:
 
 jobs:
+  store-selftest:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Store logic self-test (history, settings, model manager)
+        run: |
+          swiftc -swift-version 5 -o storetest \
+            Shared/Store/AppPaths.swift Shared/Store/HistoryStore.swift Shared/Store/SettingsStore.swift \
+            Shared/Store/ModelManager.swift Shared/Store/PermissionModel.swift \
+            Tests/StoreSelfTest/main.swift
+          ./storetest
+
   build:
     runs-on: macos-15
     strategy:
