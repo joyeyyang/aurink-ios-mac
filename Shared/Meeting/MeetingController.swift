@@ -89,6 +89,7 @@ final class MeetingController {
         s.duration = max(banked, s.chunks.last?.end ?? 0)
         s.segments = segmenter.segment(s.chunks)
         s.ended = true
+        elapsed = s.duration
         session = s
         summarizing = true
         do { s.summary = try await summarizer.summarize(s.segments) }
