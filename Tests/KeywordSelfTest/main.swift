@@ -26,6 +26,18 @@ check("gate cap", KeywordInjector.gate(text: many.joined(), keywords: many).coun
 check("guarded keyword kept", KeywordPostCheck.keepsGuarded(output: "我用聽筆記錄", guarded: ["聽筆"]))
 check("guarded keyword dropped is caught", !KeywordPostCheck.keepsGuarded(output: "我用聽比記錄", guarded: ["聽筆"]))
 
+// ASR core: energy gate, punctuation-only, simplified -> traditional
+check("gate: silence has no speech", EnergyGate.trim([Float](repeating: 0, count: 16000)) == nil)
+var burst = [Float](repeating: 0, count: 16000)
+for i in 6000..<10000 { burst[i] = 0.2 * sinf(Float(i) * 0.3) }
+let trimmed = EnergyGate.trim(burst)
+check("gate: finds the speech and drops silence", trimmed != nil && trimmed!.count < burst.count && trimmed!.count >= 4000)
+check("gate: pads tiny clip", EnergyGate.padForModel([Float](repeating: 0.1, count: 100)).count == EnergyGate.minModelSamples)
+check("punctuation-only is no text", ASRPostprocess.finalText(raw: " 。，… ") == nil)
+check("empty is no text", ASRPostprocess.finalText(raw: "") == nil)
+check("s2t on output", ASRPostprocess.finalText(raw: "开会") == "開會")
+check("ctc default hook is a no-op", CTCSpotting.current.spot(keywords: ["聽筆"], logProbs: CTCLogProbs(frames: 0, vocabSize: 0, data: [], tokens: [])).isEmpty)
+
 // timing (real measurement on this machine)
 let text = String(repeating: "我今天用聽筆做會議記錄然後整理成文件。", count: 8)
 let t0 = Date()
