@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @State private var models = ModelManager.shared
     @State private var history = HistoryStore.shared
     @State private var showModels = UserDefaults.standard.bool(forKey: "aurinkModels")
+    @State private var showKeywordEditor = false
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -38,6 +39,9 @@ struct SettingsScreen: View {
                     row("關鍵字校正", "發音完全相同才替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }
                     row("關鍵字提示模型", "只把有說到的關鍵字當參考,不改原意") { InkSwitch(isOn: $settings.keywordInjection) }
                     row("音近自動替換", "預設關閉。開啟後音近也會直接替換,仍可還原") { InkSwitch(isOn: $settings.keywordAutoPhonetic) }
+                    Button { showKeywordEditor = true } label: {
+                        row("關鍵字與別名", "編輯別名、查看從還原學到的誤聽") { value("編輯 →") }
+                    }.buttonStyle(.plain)
                     VStack(alignment: .leading, spacing: 6) {
                         Text("關鍵字清單").font(AFont.sans(13.5, .medium)).foregroundStyle(Palette.ink)
                         TextField("每行一個,例如人名、產品名", text: $settings.keywords, axis: .vertical)
@@ -64,6 +68,7 @@ struct SettingsScreen: View {
         }
         .onAppear { perms.refresh(); models.refresh() }
         .onChange(of: settings.keepIndex) { _, _ in history.prune(keepDays: settings.keepDays) }
+        .sheet(isPresented: $showKeywordEditor) { KeywordEditorScreen() }
         .sheet(isPresented: $showModels) {
             ModelManagerView(onClose: { showModels = false })
                 #if os(macOS)
