@@ -1,6 +1,6 @@
 import Foundation
 
-#if canImport(whisper)
+#if canImport(whisper) && !AURINK_KEYBOARD
 import whisper
 
 /// Offline recogniser on whisper.cpp (ggml-small-q5_1). Whole-utterance decode after the
