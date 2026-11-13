@@ -84,6 +84,8 @@ final class SherpaASREngine: ASREngine {
         case .dolphinBaseInt8:
             cfg.model_config.dolphin.model = cstr(dir.appendingPathComponent("model.int8.onnx").path)
             cfg.model_config.tokens = cstr(dir.appendingPathComponent("tokens.txt").path)
+        case .whisperCppSmallQ5:
+            throw ASREngineError.notInstalled   // handled by WhisperASREngine, not sherpa-onnx
         case .whisperSmall:
             cfg.model_config.whisper.encoder = cstr(dir.appendingPathComponent("small-encoder.int8.onnx").path)
             cfg.model_config.whisper.decoder = cstr(dir.appendingPathComponent("small-decoder.int8.onnx").path)
@@ -140,6 +142,13 @@ final class SherpaASREngine: ASREngine {
 /// otherwise the honest stub (empty transcripts).
 enum ASREngineFactory {
     static func makeDefault() -> any ASREngine {
+        #if canImport(whisper)
+        if ASRModelKind.current == .whisperCppSmallQ5 {
+            let e = WhisperASREngine()
+            e.keywords = { KeywordLayer.texts }
+            return e
+        }
+        #endif
         #if canImport(SherpaOnnxC)
         return SherpaASREngine()
         #else
