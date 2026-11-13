@@ -176,5 +176,10 @@ for span in multiple.spans {
     check(String(chars[span.range]) == span.replacement, "final replacement range remains valid")
 }
 
+let protectStore = KeywordStore(fileURL: tmp.appendingPathComponent("protect.json"))
+protectStore.add(text: "Hushkey")
+protectStore.add(text: "Aurink", aliases: ["Hushkey"])
+check(KeywordCorrector(store: protectStore).correct("Hushkey").corrected == "Hushkey", "existing canonical keyword is protected from an alias collision")
+
 print(failures == 0 ? "ALL OK (recall \(recallHits)/\(recall.count), traps \(trapClean)/\(traps.count))" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
