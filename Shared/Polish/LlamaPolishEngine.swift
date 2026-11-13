@@ -19,7 +19,7 @@ struct PolishModelLocator: Sendable {
     /// App Group shared with the keyboard extension - slices C and E reuse this id.
     /// Matches the repo's placeholder bundle IDs (com.example.aurink.*); update
     /// together with them when the real bundle ID lands.
-    static let suiteName = "group.com.example.aurink"
+    static let suiteName = "group.com.joyeyyang.aurink"
     static let selectionKey = "aurink.polish.modelFile"
 
     func activeModelURL() -> URL? {
