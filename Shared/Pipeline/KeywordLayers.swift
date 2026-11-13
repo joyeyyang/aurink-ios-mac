@@ -80,11 +80,23 @@ enum KeywordLayer {
 
     /// Spots in `text` where `keyword` sounds like what was said: applied spans plus
     /// review-only suggestions. Used by the gate and the post-check.
-    static func spots(in text: String, keyword: String,
-                      store: KeywordStore = KeywordLayer.store) -> [String] {
+    nonisolated(unsafe) private static var cache: (key: String, result: KeywordCorrection)?
+
+    /// One corrector run per text and store state (the gate and post-check share it).
+    private static func analysis(of text: String, store: KeywordStore) -> KeywordCorrection {
+        let sig = store.entries.map { "\($0.text)|\($0.isEnabled)|\($0.aliases.count)|\($0.learnedErrors.count)" }.joined(separator: ";")
+        let key = text + "\u{1}" + sig
+        if let c = cache, c.key == key { return c.result }
         var opts = KeywordCorrector.Options()
         opts.automaticPhonetic = false
         let r = KeywordCorrector(store: store, options: opts).correct(text)
+        cache = (key, r)
+        return r
+    }
+
+    static func spots(in text: String, keyword: String,
+                      store: KeywordStore = KeywordLayer.store) -> [String] {
+        let r = analysis(of: text, store: store)
         var out = r.spans.filter { $0.replacement == keyword }.map { $0.original }
         out += r.suppressed.filter { $0.suggested == keyword && $0.reason != .commonWord }.map { $0.original }
         return out
@@ -163,6 +175,11 @@ enum KeywordPostCheck {
             }
         }
         return KeywordCheckResult(text: text, changes: changes, rejected: false)
+    }
+
+    /// True when every guarded keyword the correction layer wrote is still in the model output.
+    static func keepsGuarded(output: String, guarded: [String]) -> Bool {
+        guarded.allSatisfy { output.contains($0) }
     }
 
     static func occurrences(of needle: String, in hay: String) -> Int {
