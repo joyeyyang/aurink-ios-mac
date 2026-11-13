@@ -1,0 +1,209 @@
+import Foundation
+import Observation
+
+/// One finished run, handed to history storage (slice E) via `PolishModel.onRecord`.
+struct PolishRecord: Identifiable, Equatable, Codable, Sendable {
+    var id: UUID
+    var date: Date
+    var raw: String
+    var polished: String
+    var modeDescription: String
+    var engineName: String
+    var usedFallback: Bool
+    var audioDuration: Double?
+    var elapsed: Double
+}
+
+/// The glue between ASR text and the result screen.
+///
+/// Flow: the recorder flow (slices A/C) calls `polish(raw:audioDuration:)` with
+/// the ASR transcript; the model parses a spoken translation command, picks the
+/// GGUF engine when a bridge + model exist and rules otherwise, runs it, and the
+/// result screen redraws. Storage (E) observes via `onRecord`; the shell (E)
+/// owns the single instance and passes it to `ResultScreen(model:)`.
+@MainActor @Observable
+final class PolishModel {
+    enum Phase: Sendable {
+        case idle
+        case working
+        case done
+        case failed
+    }
+
+    private(set) var phase: Phase = .idle
+    /// The ASR transcript as spoken, command included - shown in the 原文 block.
+    private(set) var rawText = ""
+    private(set) var audioDuration: TimeInterval?
+    /// The spoken command that was stripped, when one matched (e.g. 「翻成英文」).
+    private(set) var lastCommand: String?
+    private(set) var failure: String?
+
+    /// Register the polish pass writes in; the settings screen (slice E) sets it
+    /// through `setTone`, which also persists the choice for the next launch.
+    private(set) var tone: PolishTone
+    /// Hotwords / names forwarded into the model prompt.
+    var keywordsHint = ""
+    /// Slice E: persist these into history. Called once per finished run.
+    var onRecord: ((PolishRecord) -> Void)?
+
+    private var refineResult: PolishResult?
+    private var translations: [PolishLanguage: PolishResult] = [:]
+    private(set) var showingTranslation: PolishLanguage?
+    private var workingText = ""
+    private var lastMode: PolishMode = .refine(.normal)
+
+    private let llama: LlamaPolishEngine
+    private let fallback = FallbackPolishEngine()
+
+    init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
+        llama = LlamaPolishEngine(bridge: bridge, locator: locator)
+        let saved = UserDefaults(suiteName: PolishModelLocator.suiteName)?
+            .string(forKey: "aurink.polish.tone")
+        tone = PolishTone(raw: saved)
+    }
+
+    /// The result to display: the translation while one is selected, else the refine.
+    var result: PolishResult? {
+        if let lang = showingTranslation { return translations[lang] ?? refineResult }
+        return refineResult
+    }
+
+    func setTone(_ newTone: PolishTone) {
+        tone = newTone
+        UserDefaults(suiteName: PolishModelLocator.suiteName)?
+            .set(newTone.rawValue, forKey: "aurink.polish.tone")
+    }
+
+    /// Entry point for the recorder flow: ASR text in, pipeline runs.
+    func polish(raw: String, audioDuration: TimeInterval? = nil) async {
+        rawText = raw
+        self.audioDuration = audioDuration
+        refineResult = nil
+        translations = [:]
+        showingTranslation = nil
+        failure = nil
+        let parsed = PolishCommand.parse(raw, defaultMode: .refine(tone))
+        workingText = parsed.text
+        lastCommand = parsed.matched
+        await run(mode: parsed.mode)
+    }
+
+    /// The EN / 原文 toggle on the result screen. Cached translations do not re-run.
+    func translate(_ language: PolishLanguage) async {
+        guard !workingText.isEmpty else { return }
+        if translations[language] != nil {
+            showingTranslation = language
+            return
+        }
+        await run(mode: .translate(language))
+    }
+
+    func showOriginal() { showingTranslation = nil }
+
+    func retry() async { await run(mode: lastMode) }
+
+    func reset() {
+        phase = .idle
+        rawText = ""
+        workingText = ""
+        audioDuration = nil
+        lastCommand = nil
+        failure = nil
+        refineResult = nil
+        translations = [:]
+        showingTranslation = nil
+    }
+
+    // MARK: - engine run
+
+    private func run(mode: PolishMode) async {
+        let text = workingText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else {
+            phase = .failed
+            failure = "沒有辨識到語音內容"
+            return
+        }
+        phase = .working
+        failure = nil
+        lastMode = mode
+        let request = PolishRequest(
+            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: keywordsHint
+        )
+        let engine: any PolishEngine
+        if llama.isAvailable {
+            engine = llama
+        } else {
+            engine = fallback
+        }
+        do {
+            let result = try await engine.polish(request)
+            finish(result, mode: mode)
+        } catch let error as PolishEngineError {
+            await recover(error, request: request, mode: mode)
+        } catch {
+            phase = .failed
+            failure = String(describing: error)
+        }
+    }
+
+    private func recover(_ error: PolishEngineError, request: PolishRequest, mode: PolishMode) async {
+        switch error {
+        case .emptyInput:
+            phase = .failed
+            failure = "沒有辨識到語音內容"
+        case .engineUnavailable(let reason), .modelNotInstalled:
+            if case .translate(let language) = mode {
+                // Never fake a translation: show the raw text with the reason.
+                let note = error == .modelNotInstalled
+                    ? "尚未下載模型\u{FF0C}無法翻譯成\(language.label)\u{FF0C}先顯示原文"
+                    : "\(reason)\u{FF0C}先顯示原文"
+                finish(PolishResult(
+                    text: request.text, mode: mode, engineName: fallback.displayName,
+                    usedFallback: true, removedFillers: 0, sentenceBreaks: 0,
+                    elapsed: 0, caveat: note
+                ), mode: mode)
+            } else {
+                await fallbackWithCaveat(
+                    error == .modelNotInstalled ? "尚未下載模型\u{FF0C}以規則潤飾" : "模型暫不可用\u{FF0C}以規則潤飾",
+                    request: request, mode: mode
+                )
+            }
+        case .inferenceFailed(let message):
+            await fallbackWithCaveat("模型推論失敗\u{FF0C}改用規則潤飾 (\(message))", request: request, mode: mode)
+        }
+    }
+
+    private func fallbackWithCaveat(_ caveat: String, request: PolishRequest, mode: PolishMode) async {
+        do {
+            var result = try await fallback.polish(request)
+            result.caveat = caveat
+            finish(result, mode: mode)
+        } catch {
+            phase = .failed
+            failure = caveat
+        }
+    }
+
+    private func finish(_ result: PolishResult, mode: PolishMode) {
+        switch mode {
+        case .refine:
+            refineResult = result
+            showingTranslation = nil
+        case .translate(let language):
+            translations[language] = result
+            showingTranslation = language
+        }
+        phase = .done
+        onRecord?(PolishRecord(
+            id: UUID(),
+            date: Date(),
+            raw: rawText,
+            polished: result.text,
+            modeDescription: result.mode.description,
+            engineName: result.engineName,
+            usedFallback: result.usedFallback,
+            audioDuration: audioDuration,
+            elapsed: result.elapsed
+        ))
+    }
+}
