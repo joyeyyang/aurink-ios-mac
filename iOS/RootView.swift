@@ -73,7 +73,10 @@ struct RootView: View {
                 showOnboarding = true
             }
         }
-        .onOpenURL { keyboardHost?.handle(url: $0) }
+        .onOpenURL { url in
+            if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
+            else { keyboardHost?.handle(url: url) }
+        }
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingView(onFinish: { showOnboarding = false })
         }
