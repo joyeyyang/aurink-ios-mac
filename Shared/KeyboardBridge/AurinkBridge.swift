@@ -4,7 +4,7 @@ import Foundation
 /// Transport: App Group UserDefaults (state + text) and Darwin notifications (wake-ups).
 /// The keyboard extension needs "Allow Full Access" (RequestsOpenAccess) to read the shared container.
 enum AurinkBridge {
-    static let appGroupID = "group.com.example.aurink"
+    static let appGroupID = "group.com.joyeyyang.aurink"
     static let urlScheme = "aurink"
 
     static let snapshotKey = "aurink.session.snapshot"
@@ -42,8 +42,8 @@ enum AurinkBridge {
     }
 
     enum Note {
-        static let snapshotChanged = "com.example.aurink.session.changed"
-        static let commandIssued = "com.example.aurink.session.command"
+        static let snapshotChanged = "com.joyeyyang.aurink.session.changed"
+        static let commandIssued = "com.joyeyyang.aurink.session.command"
     }
 
     static var defaults: UserDefaults? { UserDefaults(suiteName: appGroupID) }
