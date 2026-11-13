@@ -37,6 +37,7 @@ struct SettingsScreen: View {
                 group("關鍵字") {
                     row("關鍵字校正", "發音完全相同才替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }
                     row("關鍵字提示模型", "只把有說到的關鍵字當參考,不改原意") { InkSwitch(isOn: $settings.keywordInjection) }
+                    row("音近自動替換", "預設關閉。開啟後音近也會直接替換,仍可還原") { InkSwitch(isOn: $settings.keywordAutoPhonetic) }
                     VStack(alignment: .leading, spacing: 6) {
                         Text("關鍵字清單").font(AFont.sans(13.5, .medium)).foregroundStyle(Palette.ink)
                         TextField("每行一個,例如人名、產品名", text: $settings.keywords, axis: .vertical)
