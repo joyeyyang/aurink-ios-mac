@@ -85,9 +85,13 @@ final class RecorderModel {
         }
     }
 
-    /// Ends the take and transcribes. `reason` is for the log: "" is the user
-    /// pressing stop, anything else is the app deciding (silence, ceiling).
-    func stop(reason: String = "") {
+    /// Ends the take and transcribes. The protocol's plain `stop()`; the
+    /// compiler does not take `stop(reason:)` with a default as its witness.
+    func stop() { stop(reason: "") }
+
+    /// Same, with a log note: "" is the user pressing stop, anything else is
+    /// the app deciding (silence, ceiling).
+    func stop(reason: String) {
         guard phase == .recording else { return }
         endCapture()
         phase = .transcribing
