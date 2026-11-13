@@ -148,5 +148,30 @@ check(PinyinTable.readings(of: "垃").contains { $0.raw == "le" && $0.tone == 4 
 check(PinyinTable.readings(of: "頤").contains { $0.raw == "yi" && $0.tone == 2 }, "頤 reads yi2")
 check(ChineseNormalize.toTraditional("知仪开会") == "知儀開會", "simplified input normalizes")
 
+// Default mode: fuzzy/phonetic evidence alone is review-only.
+let safe = KeywordCorrector(store: store).correct("我明天要跟知儀開會")
+check(!safe.didChange && safe.suppressed.contains { $0.reason == .needsReview }, "default phonetic matches require review")
+
+// Real speaker observations: explicit aliases may recover arbitrary scripts.
+let realStore = KeywordStore(fileURL: tmp.appendingPathComponent("real.json"))
+for seed in ObservedKeywordSeeds.suggestions {
+    if let existing = realStore.entries.first(where: { $0.text == seed.keyword }) {
+        var e = existing; e.aliases.append(seed.heardAs); realStore.update(e)
+    } else { realStore.add(text: seed.keyword, aliases: [seed.heardAs]) }
+}
+let real = KeywordCorrector(store: realStore)
+for (source, target) in [("Qki", "Hushkey"), ("cath lights", "TestFlight"), ("Clofair", "Cloudflare"), ("Operter", "OpenRouter"), ("馬慧見", "Aurink"), ("Cgo掃", "Kaggle"), ("楊子的的", "楊紫怡")] {
+    check(real.correct(source).corrected == target, "explicit reviewed alias: \(source)")
+}
+for t in ["繪圖", "串", "至於", "公司", "公式", "今天才會開始", "這是原因之一", "不要質疑語音"] {
+    check(real.correct(t).corrected == t, "real-word trap: \(t)")
+}
+// Two length-changing aliases: protected ranges must refer to FINAL text.
+let multiple = real.correct("Qki 和 cath lights")
+for span in multiple.spans {
+    let chars = Array(multiple.corrected)
+    check(String(chars[span.range]) == span.replacement, "final replacement range remains valid")
+}
+
 print(failures == 0 ? "ALL OK (recall \(recallHits)/\(recall.count), traps \(trapClean)/\(traps.count))" : "\(failures) FAILURES")
 exit(failures == 0 ? 0 : 1)
