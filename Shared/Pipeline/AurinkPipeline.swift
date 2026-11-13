@@ -28,7 +28,11 @@ final class AurinkPipeline {
     func start(_ result: RecordingResult) -> Task<String, Never> {
         let task = Task { @MainActor in
             await self.polish.polish(raw: result.rawText, audioDuration: result.duration)
-            return self.polish.result?.text ?? result.rawText
+            let final = self.polish.result?.text ?? result.rawText
+            #if os(iOS)
+            PhoneLinkClient.shared.sendResult(raw: result.rawText, text: final, duration: result.duration)
+            #endif
+            return final
         }
         inflight = task
         return task
