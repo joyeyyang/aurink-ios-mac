@@ -173,7 +173,7 @@ final class KeywordCorrector: KeywordCorrecting {
                 guard chars.count >= f.count else { continue }
                 for start in 0...(chars.count - f.count) {
                     let end = start + f.count
-                    guard String(chars[start..<end]).lowercased() == form.lowercased() else { continue }
+                    guard ChineseNormalize.toTraditional(String(chars[start..<end])).lowercased() == ChineseNormalize.toTraditional(form).lowercased() else { continue }
                     if ChineseNormalize.isASCIIWordChar(f[0]) {
                         if start > 0 && ChineseNormalize.isASCIIWordChar(chars[start - 1]) { continue }
                         if end < chars.count && ChineseNormalize.isASCIIWordChar(chars[end]) { continue }
