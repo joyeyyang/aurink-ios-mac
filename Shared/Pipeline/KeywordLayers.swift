@@ -42,7 +42,13 @@ enum KeywordLayer {
     static let store: KeywordStore = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        return KeywordStore(fileURL: dir.appendingPathComponent("aurink-keywords.json"))
+        let s = KeywordStore(fileURL: dir.appendingPathComponent("aurink-keywords.json"))
+        // First launch only: the owner's approved, non-common-word seeds.
+        if !UserDefaults.standard.bool(forKey: "keywordsSeeded") {
+            ObservedKeywordSeeds.seedOwnerDefaults(into: s)
+            UserDefaults.standard.set(true, forKey: "keywordsSeeded")
+        }
+        return s
     }()
 
     static func sync(_ keywords: [String], into store: KeywordStore = KeywordLayer.store) {
