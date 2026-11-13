@@ -32,6 +32,19 @@ struct SettingsScreen: View {
                     row("潤飾力度", "從逐字到重寫") { InkSegmented(options: ["輕", "中", "重"], selection: $settings.strength) }
                     row("語氣", nil) { value("工作訊息", dim: true) }
                     row("完成後自動貼上", nil) { InkSwitch(isOn: $settings.autoPaste) }
+                    row("用模型潤飾", "關閉就只用規則潤飾") { InkSwitch(isOn: $settings.polishWithModel) }
+                }
+                group("關鍵字") {
+                    row("關鍵字校正", "發音完全相同才替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }
+                    row("關鍵字提示模型", "只把有說到的關鍵字當參考,不改原意") { InkSwitch(isOn: $settings.keywordInjection) }
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("關鍵字清單").font(AFont.sans(13.5, .medium)).foregroundStyle(Palette.ink)
+                        TextField("每行一個,例如人名、產品名", text: $settings.keywords, axis: .vertical)
+                            .lineLimit(3...8)
+                            .font(AFont.sans(12.5)).foregroundStyle(Palette.ink)
+                    }
+                    .padding(.vertical, 14)
+                    .overlay(alignment: .bottom) { InkRule(color: Palette.ghost) }
                 }
                 if showsKeyboardGroup {
                     group("鍵盤") {
