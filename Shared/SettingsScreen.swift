@@ -42,14 +42,6 @@ struct SettingsScreen: View {
                     Button { showKeywordEditor = true } label: {
                         row("關鍵字與別名", "編輯別名、查看從還原學到的誤聽") { value("編輯 →") }
                     }.buttonStyle(.plain)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("關鍵字清單").font(AFont.sans(13.5, .medium)).foregroundStyle(Palette.ink)
-                        TextField("每行一個,例如人名、產品名", text: $settings.keywords, axis: .vertical)
-                            .lineLimit(3...8)
-                            .font(AFont.sans(12.5)).foregroundStyle(Palette.ink)
-                    }
-                    .padding(.vertical, 14)
-                    .overlay(alignment: .bottom) { InkRule(color: Palette.ghost) }
                 }
                 if showsKeyboardGroup {
                     group("鍵盤") {
