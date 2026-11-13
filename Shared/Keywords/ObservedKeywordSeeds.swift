@@ -27,4 +27,17 @@ enum ObservedKeywordSeeds {
         Suggestion(keyword: "Cloudflare", heardAs: "Clofair", note: "alias(latin edit distance)"),
         Suggestion(keyword: "OpenRouter", heardAs: "Operter", note: "alias(latin edit distance)"),
     ]
+    /// Owner-specific opt-in seeding hook. Call only for this owner's profile,
+    /// never for new/general users. Existing aliases are preserved.
+    static func seedOwnerDefaults(into store: KeywordStore) {
+        let disabled: Set<String> = ["繪圖", "串", "兜水", "天筆", "至於", "楊芝怡"]
+        for seed in suggestions where !disabled.contains(seed.heardAs) {
+            if var entry = store.entries.first(where: { $0.text == seed.keyword }) {
+                if !entry.aliases.contains(seed.heardAs) {
+                    entry.aliases.append(seed.heardAs); store.update(entry)
+                }
+            } else { store.add(text: seed.keyword, aliases: [seed.heardAs]) }
+        }
+    }
+
 }
