@@ -22,7 +22,7 @@ enum ObservedKeywordSeeds {
         Suggestion(keyword: "TestFlight", heardAs: "cath lights", note: "alias(latin edit distance)"),
         Suggestion(keyword: "Qwen", heardAs: "串", note: "alias"),
         Suggestion(keyword: "Dolphin", heardAs: "兜水", note: "alias"),
-        Suggestion(keyword: "楊紫怡", heardAs: "楊子的的", note: "alias/prefix(\u694a\u5b50+junk)"),
+        Suggestion(keyword: "楊紫怡", heardAs: "楊子的的", note: "alias/prefix(楊子+junk)"),
         Suggestion(keyword: "楊紫怡", heardAs: "楊芝怡", note: "exact_pinyin(from earlier clip: zhi vs zi needs fuzzy z/zh)"),
         Suggestion(keyword: "Cloudflare", heardAs: "Clofair", note: "alias(latin edit distance)"),
         Suggestion(keyword: "OpenRouter", heardAs: "Operter", note: "alias(latin edit distance)"),
