@@ -17,7 +17,8 @@ enum AppTab: CaseIterable {
 struct RootView: View {
     @State private var tab: AppTab = RootView.launchTab()
     @State private var showOnboarding = false
-    @State private var model = RecorderModel()
+    @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
+    @State private var keyboardHost: KeyboardSessionHost?
     @State private var showResult = false
     @State private var showKeyboard = false
 
@@ -60,6 +61,11 @@ struct RootView: View {
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .task {
+            AurinkPipeline.shared.attach(model)
+            let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
+                recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))
+            host.activate()
+            keyboardHost = host
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
             HistoryStore.shared.prune(keepDays: SettingsStore.shared.keepDays)
@@ -67,6 +73,7 @@ struct RootView: View {
                 showOnboarding = true
             }
         }
+        .onOpenURL { keyboardHost?.handle(url: $0) }
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingView(onFinish: { showOnboarding = false })
         }
@@ -143,7 +150,7 @@ struct ResultSheet: View {
                     .font(AFont.mono(10)).tracking(2).foregroundStyle(Palette.grey)
             }
             .padding(.top, 24)
-            ResultScreen(onAction: { _ in onClose() })
+            ResultScreen(model: AurinkPipeline.shared.polish, onAction: { _ in onClose() })
                 .padding(.bottom, 12)
         }
         .padding(.horizontal, 22)
