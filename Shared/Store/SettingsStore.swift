@@ -23,6 +23,7 @@ final class SettingsStore {
     var keywordCorrection: Bool { didSet { defaults.set(keywordCorrection, forKey: "keywordCorrection") } }
     /// Layer 2: matching keywords are given to the polish model as hints, then checked.
     var keywordInjection: Bool { didSet { defaults.set(keywordInjection, forKey: "keywordInjection") } }
+    var keywordAutoPhonetic: Bool { didSet { defaults.set(keywordAutoPhonetic, forKey: "keywordAutoPhonetic") } }
     /// Layer 3: the on-device polish model itself (off = rules only).
     var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
     /// One keyword per line (or comma separated).
@@ -40,6 +41,7 @@ final class SettingsStore {
         onboardingDone = defaults.bool(forKey: "onboardingDone")
         keywordCorrection = defaults.object(forKey: "keywordCorrection") == nil ? true : defaults.bool(forKey: "keywordCorrection")
         keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
+        keywordAutoPhonetic = defaults.bool(forKey: "keywordAutoPhonetic")
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")
         keywords = defaults.string(forKey: "keywords") ?? ""
     }
