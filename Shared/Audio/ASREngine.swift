@@ -50,33 +50,65 @@ enum ASREngineError: LocalizedError {
     }
 }
 
-/// Bridge to the hushkey core. SKELETON — not wired yet.
-///
-/// When the hushkey Rust core is bridged in (Swift Package or an xcframework
-/// from `hushkey/rust/core_engine`), this class becomes the real engine. The
-/// exact call sequence, lifted from hushkey's `Core.swift`:
-///
-///   load:    Core_Initialize(models.path)  →  Agent_Load("asr")
-///            Model is Dolphin base int8 (user decision 2026-11-13, swappable
-///            via this protocol): asr/dolphin/model.int8.onnx (103,729,802 B,
-///            sha256 a3aa46c9…) + asr/dolphin/tokens.txt (504,662 B), from
-///            sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02. CTC
-///            multi-lang: 40 Eastern languages, 22 Chinese dialects incl.
-///            Minnan and zh-TW, Apache 2.0. Honest caveat from hushkey's
-///            manifest: real dictations on 2026-10-25 came back incoherent,
-///            which is why hushkey went back to SenseVoice — re-measure on
-///            real iPhone audio before shipping.
-///            In hushkey the core selects Dolphin via env OVC_ASR_MODEL=dolphin;
-///            mirror that when bridging so both apps pick the same engine.
-///   start:   ASR_Start()
-///   submit:  ASR_SubmitAudio(ptr, count, 16_000)
-///   peek:    ASR_Peek()  (open utterance)  /  ASR_TakeSegments() (closed
-///            segments, JSON `[{text, speaker}]` — the meeting mode source)
-///   stop:    ASR_Stop(&out) → final tail; prepend taken segments.
-///
-/// Model files live in the App Group container once slice E's model manager
-/// lands (`models/` beside `spool/`), downloaded per `models/manifest.json`
-/// (~1.5 GB). Model weights are out of this slice's scope.
+#if canImport(SherpaOnnxC)
+import SherpaOnnxC
+
+/// Real offline recogniser: sherpa-onnx C API, Dolphin base int8 CTC.
+/// Compiled only when the `SherpaOnnxC` module is on the include path (see
+/// scripts/fetch-sherpa.sh and Vendor/SherpaOnnxC). NOT compiled or run in this repo's CI yet.
+/// Offline (whole-utterance) decoding: no partial text while recording; the transcript
+/// arrives when `stopAndDecode()` returns.
+final class SherpaASREngine: ASREngine {
+    private var recognizer: OpaquePointer?
+    private var samples: [Float] = []
+    private let lock = NSLock()
+
+    func load(models: URL?) throws {
+        if recognizer != nil { return }
+        guard let dir = models else { throw ASREngineError.notInstalled }
+        let model = dir.appendingPathComponent("model.int8.onnx").path
+        let tokens = dir.appendingPathComponent("tokens.txt").path
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: model), fm.fileExists(atPath: tokens) else { throw ASREngineError.notInstalled }
+        var cfg = SherpaOnnxOfflineRecognizerConfig()
+        cfg.feat_config.sample_rate = 16000
+        cfg.feat_config.feature_dim = 80
+        cfg.model_config.dolphin.model = UnsafePointer(strdup(model))
+        cfg.model_config.tokens = UnsafePointer(strdup(tokens))
+        cfg.model_config.num_threads = 2
+        cfg.model_config.provider = UnsafePointer(strdup("cpu"))
+        cfg.model_config.debug = 0
+        cfg.decoding_method = UnsafePointer(strdup("greedy_search"))
+        recognizer = SherpaOnnxCreateOfflineRecognizer(&cfg)
+        if recognizer == nil { throw ASREngineError.notInstalled }
+    }
+
+    func start() throws {
+        lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
+    }
+
+    func submit(_ chunk: [Float]) {
+        lock.lock(); samples.append(contentsOf: chunk); lock.unlock()
+    }
+
+    func peekPartial() -> String { "" }
+
+    func stopAndDecode() throws -> String {
+        guard let recognizer else { throw ASREngineError.notInstalled }
+        lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
+        guard !all.isEmpty, let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return "" }
+        defer { SherpaOnnxDestroyOfflineStream(stream) }
+        all.withUnsafeBufferPointer { buf in
+            SherpaOnnxAcceptWaveformOffline(stream, 16000, buf.baseAddress, Int32(buf.count))
+        }
+        SherpaOnnxDecodeOfflineStream(recognizer, stream)
+        guard let res = SherpaOnnxGetOfflineStreamResult(stream) else { return "" }
+        defer { SherpaOnnxDestroyOfflineRecognizerResult(res) }
+        return res.pointee.text.map { String(cString: $0) } ?? ""
+    }
+}
+#else
+/// Placeholder when the sherpa-onnx module is not linked: reports "not installed".
 final class SherpaASREngine: ASREngine {
     func load(models: URL?) throws { throw ASREngineError.notInstalled }
     func start() throws { throw ASREngineError.notInstalled }
@@ -84,12 +116,16 @@ final class SherpaASREngine: ASREngine {
     func peekPartial() -> String { "" }
     func stopAndDecode() throws -> String { throw ASREngineError.notInstalled }
 }
+#endif
 
-/// Picks the engine to record with. Returns the stub today; swap the body to
-/// `SherpaASREngine()` once the core is bridged and models are downloaded —
-/// nothing else in the app changes.
+/// Picks the engine to record with: the real sherpa-onnx engine when its module is linked,
+/// otherwise the honest stub (empty transcripts).
 enum ASREngineFactory {
     static func makeDefault() -> any ASREngine {
-        StubASREngine()
+        #if canImport(SherpaOnnxC)
+        return SherpaASREngine()
+        #else
+        return StubASREngine()
+        #endif
     }
 }
