@@ -21,7 +21,19 @@ struct ModelSpec: Identifiable, Hashable {
 enum ModelCatalog {
     static let defaultLLMID = "llm-qwen3.5-2b-q4-k-m"
 
+    /// Folder (under asr/) of the speech model in use. Mirrors ASRModelKind.current (same UserDefaults key).
+    static var asrFolder: String {
+        UserDefaults.standard.string(forKey: "asrModelKind") == "dolphinBaseInt8" ? "asr/dolphin/" : "asr/whisper-cpp/"
+    }
+    /// Only the files of the selected speech model; the other model's files never block or download.
+    static var activeASR: [ModelSpec] { all.filter { $0.role == .asr && $0.file.hasPrefix(asrFolder) } }
+
     static let all: [ModelSpec] = [
+        ModelSpec(id: "asr-whisper-cpp-small-q5", role: .asr, title: "語音辨識 Whisper small",
+                  summary: "whisper.cpp,中英混合與專有名詞較穩,190 MB",
+                  url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin")!,
+                  file: "asr/whisper-cpp/ggml-small-q5_1.bin", bytes: 190_085_487,
+                  sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", required: true),
         ModelSpec(id: "asr-dolphin-base-int8", role: .asr, title: "語音辨識 Dolphin base",
                   summary: "40 種東方語言、22 種中文方言(含閩南語),99 MB",
                   url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/model.int8.onnx")!,
@@ -103,7 +115,7 @@ final class ModelManager {
     }
 
     /// Speech model (weights + tokens) present.
-    var asrReady: Bool { ModelCatalog.all.filter { $0.role == .asr }.allSatisfy { status(of: $0) == .ready } }
+    var asrReady: Bool { ModelCatalog.activeASR.allSatisfy { status(of: $0) == .ready } }
 
     /// Local path of the selected polish model, nil when not downloaded. Slice B reads this.
     func llmPath(selectedID: String) -> URL? {
@@ -114,7 +126,7 @@ final class ModelManager {
     /// Folder holding the ASR model and its tokens file (the ASR engine loads from here).
     /// To swap the speech model, change the `.asr` entries in ModelCatalog; nothing else here is model specific.
     var asrDirectory: URL {
-        let rel = ModelCatalog.all.first { $0.role == .asr }?.file ?? "asr/model.int8.onnx"
+        let rel = ModelCatalog.activeASR.first?.file ?? "asr/model.int8.onnx"
         return rootProvider().appendingPathComponent(rel).deletingLastPathComponent()
     }
 
@@ -136,7 +148,7 @@ final class ModelManager {
 
     /// Downloads everything the app needs (speech + the selected polish model).
     func downloadRequired(llmID: String) {
-        for s in ModelCatalog.all where s.role == .asr || s.id == llmID { download(s) }
+        for s in ModelCatalog.all where ModelCatalog.activeASR.contains(where: { $0.id == s.id }) || s.id == llmID { download(s) }
     }
 
     func cancel(_ spec: ModelSpec) {
