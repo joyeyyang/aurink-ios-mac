@@ -2,8 +2,8 @@ import Foundation
 
 /// The offline speech recogniser, behind one small protocol.
 ///
-/// The product engine is the hushkey Rust core (sherpa-onnx, SenseVoice Small
-/// int8 by default, Dolphin base int8 fallback — see `hushkey/models/manifest.json`).
+/// The product engine is the hushkey Rust core (sherpa-onnx, Dolphin base int8
+/// — the user's model decision of 2026-11-13; see `hushkey/models/manifest.json`).
 /// That core is not ported into this repo yet, so the default implementation is
 /// `StubASREngine`: it records real audio and honestly reports that it heard
 /// nothing, rather than inventing a transcript.
@@ -57,10 +57,17 @@ enum ASREngineError: LocalizedError {
 /// exact call sequence, lifted from hushkey's `Core.swift`:
 ///
 ///   load:    Core_Initialize(models.path)  →  Agent_Load("asr")
-///            (SenseVoice is preferred; set env OVC_ASR_MODEL="dolphin" only
-///            when asr/model.int8.onnx + asr/tokens.txt are missing but
-///            asr/dolphin/* is complete — same rule as hushkey, so both apps
-///            pick the same engine for the same install.)
+///            Model is Dolphin base int8 (user decision 2026-11-13, swappable
+///            via this protocol): asr/dolphin/model.int8.onnx (103,729,802 B,
+///            sha256 a3aa46c9…) + asr/dolphin/tokens.txt (504,662 B), from
+///            sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02. CTC
+///            multi-lang: 40 Eastern languages, 22 Chinese dialects incl.
+///            Minnan and zh-TW, Apache 2.0. Honest caveat from hushkey's
+///            manifest: real dictations on 2026-10-25 came back incoherent,
+///            which is why hushkey went back to SenseVoice — re-measure on
+///            real iPhone audio before shipping.
+///            In hushkey the core selects Dolphin via env OVC_ASR_MODEL=dolphin;
+///            mirror that when bridging so both apps pick the same engine.
 ///   start:   ASR_Start()
 ///   submit:  ASR_SubmitAudio(ptr, count, 16_000)
 ///   peek:    ASR_Peek()  (open utterance)  /  ASR_TakeSegments() (closed
