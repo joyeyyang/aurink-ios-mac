@@ -4,6 +4,17 @@ on:
   workflow_dispatch:
 
 jobs:
+  keywords-selftest:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Keyword correction self-test (trap sentences + recall set)
+        run: |
+          swiftc -swift-version 5 -o keywordstest \
+            Shared/Keywords/*.swift \
+            Tests/KeywordsSelfTest/main.swift
+          ./keywordstest
+
   build:
     runs-on: macos-15
     strategy:
