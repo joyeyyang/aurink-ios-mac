@@ -28,6 +28,7 @@ struct CorrectedSpan: Equatable, Sendable {
 /// the safety net working (and so a result screen can offer one-tap apply).
 enum SuppressionReason: String, Codable, Sendable {
     /// The text in the window is itself a common, valid word. Never overwrite.
+    case needsReview
     case commonWord
     /// Two keywords matched the same span with near-equal scores.
     case ambiguous
