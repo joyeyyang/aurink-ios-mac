@@ -142,7 +142,7 @@ final class SherpaASREngine: ASREngine {
 /// otherwise the honest stub (empty transcripts).
 enum ASREngineFactory {
     static func makeDefault() -> any ASREngine {
-        #if canImport(whisper)
+        #if canImport(whisper) && !AURINK_KEYBOARD
         if ASRModelKind.current == .whisperCppSmallQ5 {
             let e = WhisperASREngine()
             e.keywords = { KeywordLayer.texts }
