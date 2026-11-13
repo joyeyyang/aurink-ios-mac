@@ -53,8 +53,8 @@ enum Pinyin {
 
     // MARK: - Taiwan-accent merge groups
 
-    /// Initials a Taiwan Mandarin speaker often merges (z~zh, c~ch, s~sh, n~l).
-    static let mergeInitialGroups: [[String]] = [["z", "zh"], ["c", "ch"], ["s", "sh"], ["n", "l"]]
+    /// Experimental initial-confusion groups (including owner-observed w/h) (z~zh, c~ch, s~sh, n~l).
+    static let mergeInitialGroups: [[String]] = [["z", "zh"], ["c", "ch"], ["s", "sh"], ["n", "l"], ["w", "h"]]
     /// Finals a Taiwan Mandarin speaker often merges (in~ing, en~eng, an~ang).
     static let mergeFinalGroups: [[String]] = [["in", "ing"], ["en", "eng"], ["an", "ang"]]
 
