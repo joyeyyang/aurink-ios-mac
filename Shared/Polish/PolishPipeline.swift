@@ -157,20 +157,20 @@ final class PolishModel {
                 finish(PolishResult(
                     text: request.text, mode: mode, engineName: fallback.displayName,
                     usedFallback: true, removedFillers: 0, sentenceBreaks: 0,
-                    elapsed: 0, caveat: "\(reason)\u{FF0C}\u5148\u986f\u793a\u539f\u6587"
+                    elapsed: 0, caveat: "\(reason)\u{FF0C}\u{5148}\u{986f}\u{793a}\u{539f}\u{6587}"
                 ), mode: mode)
             } else {
-                await fallbackWithCaveat("\u6a21\u578b\u66ab\u4e0d\u53ef\u7528\u{FF0C}\u4ee5\u898f\u5247\u6f64\u98fe", request: request, mode: mode)
+                await fallbackWithCaveat("\u{6a21}\u{578b}\u{66ab}\u{4e0d}\u{53ef}\u{7528}\u{FF0C}\u{4ee5}\u{898f}\u{5247}\u{6f64}\u{98fe}", request: request, mode: mode)
             }
         case .modelNotInstalled:
             if case .translate(let language) = mode {
                 finish(PolishResult(
                     text: request.text, mode: mode, engineName: fallback.displayName,
                     usedFallback: true, removedFillers: 0, sentenceBreaks: 0,
-                    elapsed: 0, caveat: "\u5c1a\u672a\u4e0b\u8f09\u6a21\u578b\u{FF0C}\u7121\u6cd5\u7ffb\u8b6f\u6210\(language.label)\u{FF0C}\u5148\u986f\u793a\u539f\u6587"
+                    elapsed: 0, caveat: "\u{5c1a}\u{672a}\u{4e0b}\u{8f09}\u{6a21}\u{578b}\u{FF0C}\u{7121}\u{6cd5}\u{7ffb}\u{8b6f}\u{6210}\(language.label)\u{FF0C}\u{5148}\u{986f}\u{793a}\u{539f}\u{6587}"
                 ), mode: mode)
             } else {
-                await fallbackWithCaveat("\u5c1a\u672a\u4e0b\u8f09\u6a21\u578b\u{FF0C}\u4ee5\u898f\u5247\u6f64\u98fe", request: request, mode: mode)
+                await fallbackWithCaveat("\u{5c1a}\u{672a}\u{4e0b}\u{8f09}\u{6a21}\u{578b}\u{FF0C}\u{4ee5}\u{898f}\u{5247}\u{6f64}\u{98fe}", request: request, mode: mode)
             }
         case .inferenceFailed(let message):
             await fallbackWithCaveat("模型推論失敗\u{FF0C}改用規則潤飾 (\(message))", request: request, mode: mode)
