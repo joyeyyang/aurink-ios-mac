@@ -77,5 +77,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Keyword layers self-test (homophone false positives, gate, post-check, timings)
         run: |
-          swiftc -swift-version 5 -O -o kwtest Shared/Keywords/*.swift Shared/Pipeline/KeywordLayers.swift Shared/Pipeline/CTCKeywordSpotting.swift Shared/Audio/ASRCore.swift Tests/KeywordSelfTest/main.swift
+          swiftc -swift-version 5 -O -o kwtest Shared/Keywords/*.swift Shared/Pipeline/KeywordLayers.swift Shared/Pipeline/CTCKeywordSpotting.swift Shared/Audio/ASRCore.swift Shared/Link/LinkProtocol.swift Tests/KeywordSelfTest/main.swift
           ./kwtest
