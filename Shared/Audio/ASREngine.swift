@@ -53,32 +53,44 @@ enum ASREngineError: LocalizedError {
 #if canImport(SherpaOnnxC)
 import SherpaOnnxC
 
-/// Real offline recogniser: sherpa-onnx C API, Dolphin base int8 CTC.
+/// Real offline recogniser: sherpa-onnx C API. The model is chosen by `ASRModelKind`
+/// (Dolphin base int8 CTC by default, Whisper small as the alternative).
 /// Compiled only when the `SherpaOnnxC` module is on the include path (see
 /// scripts/fetch-sherpa.sh and Vendor/SherpaOnnxC). NOT compiled or run in this repo's CI yet.
-/// Offline (whole-utterance) decoding: no partial text while recording; the transcript
-/// arrives when `stopAndDecode()` returns.
+/// Offline (whole-utterance) decoding: no partial text while recording.
 final class SherpaASREngine: ASREngine {
     private var recognizer: OpaquePointer?
     private var samples: [Float] = []
     private let lock = NSLock()
+    var kind: ASRModelKind = ASRModelKind.current
+    var threads: Int32 = 1
+    /// Diagnostics of the last decode: raw model text and the audio that was decoded.
+    private(set) var lastRawText = ""
+    private(set) var lastAudio: [Float] = []
+
+    private func cstr(_ s: String) -> UnsafePointer<CChar>? { UnsafePointer(strdup(s)) }
 
     func load(models: URL?) throws {
         if recognizer != nil { return }
-        guard let dir = models else { throw ASREngineError.notInstalled }
-        let model = dir.appendingPathComponent("model.int8.onnx").path
-        let tokens = dir.appendingPathComponent("tokens.txt").path
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: model), fm.fileExists(atPath: tokens) else { throw ASREngineError.notInstalled }
+        guard let dir = models, kind.isInstalled(in: dir) else { throw ASREngineError.notInstalled }
         var cfg = SherpaOnnxOfflineRecognizerConfig()
         cfg.feat_config.sample_rate = 16000
         cfg.feat_config.feature_dim = 80
-        cfg.model_config.dolphin.model = UnsafePointer(strdup(model))
-        cfg.model_config.tokens = UnsafePointer(strdup(tokens))
-        cfg.model_config.num_threads = 2
-        cfg.model_config.provider = UnsafePointer(strdup("cpu"))
+        cfg.model_config.num_threads = threads
+        cfg.model_config.provider = cstr("cpu")
         cfg.model_config.debug = 0
-        cfg.decoding_method = UnsafePointer(strdup("greedy_search"))
+        cfg.decoding_method = cstr("greedy_search")
+        switch kind {
+        case .dolphinBaseInt8:
+            cfg.model_config.dolphin.model = cstr(dir.appendingPathComponent("model.int8.onnx").path)
+            cfg.model_config.tokens = cstr(dir.appendingPathComponent("tokens.txt").path)
+        case .whisperSmall:
+            cfg.model_config.whisper.encoder = cstr(dir.appendingPathComponent("small-encoder.int8.onnx").path)
+            cfg.model_config.whisper.decoder = cstr(dir.appendingPathComponent("small-decoder.int8.onnx").path)
+            cfg.model_config.whisper.language = cstr("")
+            cfg.model_config.whisper.task = cstr("transcribe")
+            cfg.model_config.tokens = cstr(dir.appendingPathComponent("small-tokens.txt").path)
+        }
         recognizer = SherpaOnnxCreateOfflineRecognizer(&cfg)
         if recognizer == nil { throw ASREngineError.notInstalled }
     }
@@ -96,15 +108,21 @@ final class SherpaASREngine: ASREngine {
     func stopAndDecode() throws -> String {
         guard let recognizer else { throw ASREngineError.notInstalled }
         lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
-        guard !all.isEmpty, let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return "" }
+        // Energy gate: no speech -> no decode, so noise never becomes text.
+        guard let speech = EnergyGate.trim(all) else { lastRawText = ""; lastAudio = all; return "" }
+        let input = EnergyGate.padForModel(speech)
+        lastAudio = input
+        guard let stream = SherpaOnnxCreateOfflineStream(recognizer) else { return "" }
         defer { SherpaOnnxDestroyOfflineStream(stream) }
-        all.withUnsafeBufferPointer { buf in
+        input.withUnsafeBufferPointer { buf in
             SherpaOnnxAcceptWaveformOffline(stream, 16000, buf.baseAddress, Int32(buf.count))
         }
         SherpaOnnxDecodeOfflineStream(recognizer, stream)
         guard let res = SherpaOnnxGetOfflineStreamResult(stream) else { return "" }
         defer { SherpaOnnxDestroyOfflineRecognizerResult(res) }
-        return res.pointee.text.map { String(cString: $0) } ?? ""
+        lastRawText = res.pointee.text.map { String(cString: $0) } ?? ""
+        // Punctuation-only is a failure state (empty transcript); otherwise Simplified -> Traditional.
+        return ASRPostprocess.finalText(raw: lastRawText) ?? ""
     }
 }
 #else
