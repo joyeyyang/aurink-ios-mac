@@ -95,3 +95,35 @@ enum MacPaster {
         down?.post(tap: .cghidEventTap); up?.post(tap: .cghidEventTap)
     }
 }
+
+/// The 零跳轉 flow on the Mac: a global hotkey starts and stops dictation from any
+/// app, and the finished text is pasted at the cursor when 完成後自動貼上 is on.
+/// No window opens and no app switches. Without the Accessibility permission the
+/// text stays on the clipboard and the system prompt points at the setting.
+@MainActor
+final class MacZeroSwitch {
+    static let shared = MacZeroSwitch()
+
+    /// True while the take in flight was started from the hotkey.
+    private(set) var hotkeyDriven = false
+    /// False when another app already owns Option+Space.
+    private(set) var hotkeyRegistered = false
+
+    func activate(recorder: RecorderModel) {
+        guard !hotkeyRegistered else { return }
+        hotkeyRegistered = MacDictationHotkey.shared.register {
+            if recorder.isRecording {
+                recorder.stop()
+            } else {
+                MacZeroSwitch.shared.hotkeyDriven = true
+                recorder.start()
+            }
+        }
+        AurinkPipeline.shared.onFinal = { text in
+            let fromHotkey = MacZeroSwitch.shared.hotkeyDriven
+            MacZeroSwitch.shared.hotkeyDriven = false
+            guard fromHotkey, SettingsStore.shared.autoPaste, !text.isEmpty else { return }
+            Task { _ = await MacPaster.paste(text) }
+        }
+    }
+}
