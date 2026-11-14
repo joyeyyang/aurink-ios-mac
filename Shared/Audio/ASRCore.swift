@@ -3,7 +3,7 @@ import Foundation
 // Model-agnostic pieces around the offline recogniser. Pure Swift, no sherpa-onnx needed,
 // so they compile and run in the self-test. The sherpa bridge (ASREngine.swift) uses them.
 
-/// Which offline model the recogniser loads. Default stays Dolphin until the user decides.
+/// Which offline model the recogniser loads. Default: whisper.cpp small q5_1.
 enum ASRModelKind: String, CaseIterable, Sendable {
     case dolphinBaseInt8
     case whisperSmall            // sherpa-onnx Whisper (int8 onnx), not used by default
