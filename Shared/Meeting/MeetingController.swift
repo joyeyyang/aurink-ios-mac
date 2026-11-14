@@ -46,7 +46,12 @@ final class MeetingController {
             self.audio = audio
             Task { [weak self] in
                 do {
-                    try await audio.start(feed: f, models: ModelManager.shared.asrDirectory)
+                    try await audio.start(
+                        feed: f, models: ModelManager.shared.asrDirectory,
+                        systemAudio: SettingsStore.shared.meetingSystemAudio
+                    ) { [weak self] msg in
+                        Task { @MainActor in self?.error = msg }
+                    }
                 } catch {
                     self?.end(save: false)
                     self?.error = "無法開始會議錄音:\(error.localizedDescription)"
@@ -151,11 +156,11 @@ final class MeetingController {
     }
 }
 
-/// Live audio for meeting mode: mic -> fixed-length blocks -> the ASR engine ->
-/// one transcript chunk per spoken block. Timestamps come from the captured
-/// sample count, so a pause does not shift them. The speaker is honestly "我":
-/// one mic, no diarization. Silent blocks are dropped by the engine's energy
-/// gate, so quiet stretches produce no chunks.
+/// Live audio for meeting mode: capture -> fixed-length blocks -> the ASR engine
+/// -> one transcript chunk per spoken block. Sources: the mic ("我"), and on the
+/// Mac optionally the system audio ("對方" - the other side of a call). Timestamps
+/// come from each source's sample count, so a pause does not shift them. Silent
+/// blocks are dropped by the engine's energy gate.
 ///
 /// Threading: `ingest` runs on the audio tap thread and only appends under a
 /// lock; decoding runs one block at a time on `work`. Everything else is
@@ -178,18 +183,34 @@ final class MeetingAudio: @unchecked Sendable {
     private var mic: MicCapture?
     private var engine: (any ASREngine)?
     private var feed: MeetingFeed?
-    /// Seconds of captured audio before the open block.
-    private var blockStart = 0.0
-    /// Samples of the open block.
-    private var current: [Float] = []
-    /// Closed blocks waiting to be decoded: (start seconds, samples).
-    private var pending: [(Double, [Float])] = []
+    private var warn: (@Sendable (String) -> Void)?
+    /// Whether the caller asked for system audio (Mac only; ignored elsewhere).
+    private var wantSystem = false
+    #if os(macOS)
+    private var sysCap: SystemAudioCapture?
+    #endif
+
+    /// One capture source's open block.
+    private struct Source {
+        /// Seconds of captured audio before the open block.
+        var blockStart = 0.0
+        /// Samples of the open block.
+        var current: [Float] = []
+    }
+    private var micSource = Source()
+    private var sysSource = Source()
+    /// Closed blocks waiting to be decoded: (start seconds, samples, speaker).
+    private var pending: [(Double, [Float], String)] = []
     private var pumpRunning = false
+
+    private enum SourceID { case mic, system }
 
     /// Loads the model, asks for the mic, starts capturing. Throws when the
     /// model is not installed or the mic will not open; the caller ends the
-    /// meeting on a throw.
-    func start(feed: MeetingFeed, models: URL?) async throws {
+    /// meeting on a throw. `systemAudio` (Mac) is best-effort: failure warns
+    /// through `onWarning` and the mic keeps recording alone.
+    func start(feed: MeetingFeed, models: URL?, systemAudio: Bool = false,
+               onWarning: (@Sendable (String) -> Void)? = nil) async throws {
         let engine = ASREngineFactory.makeDefault()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -209,17 +230,49 @@ final class MeetingAudio: @unchecked Sendable {
         lock.lock()
         self.engine = engine
         self.feed = feed
-        blockStart = 0
-        current = []
+        self.warn = onWarning
+        wantSystem = systemAudio
+        micSource = Source()
+        sysSource = Source()
         pending = []
         lock.unlock()
         let mic = MicCapture()
-        mic.onSamples = { [weak self] chunk in self?.ingest(chunk) }
+        mic.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .mic) }
         try mic.start(keepAlive: true)
         lock.lock()
         self.mic = mic
         lock.unlock()
+        #if os(macOS)
+        if systemAudio { startSystemCapture() }
+        #endif
     }
+
+    #if os(macOS)
+    /// Starts system-audio capture; a failure only warns (the mic keeps recording).
+    private func startSystemCapture() {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let cap = SystemAudioCapture()
+                cap.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .system) }
+                try await cap.start()
+                self.lock.lock()
+                self.sysCap = cap
+                self.sysSource = Source()
+                self.lock.unlock()
+            } catch {
+                self.warn?("系統聲音錄製失敗(需要「螢幕錄製」權限?),只錄麥克風。")
+            }
+        }
+    }
+
+    private func stopSystemCapture() {
+        lock.lock()
+        let cap = sysCap; sysCap = nil
+        lock.unlock()
+        if let cap { Task { await cap.stop() } }
+    }
+    #endif
 
     /// Stops capturing but keeps the open block; `resume` continues it.
     func pause() {
@@ -228,6 +281,9 @@ final class MeetingAudio: @unchecked Sendable {
         lock.unlock()
         m?.onSamples = nil
         m?.stop(keepAlive: true)
+        #if os(macOS)
+        stopSystemCapture()
+        #endif
     }
 
     func resume() throws {
@@ -236,11 +292,14 @@ final class MeetingAudio: @unchecked Sendable {
         lock.unlock()
         guard !already else { return }
         let m = MicCapture()
-        m.onSamples = { [weak self] chunk in self?.ingest(chunk) }
+        m.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .mic) }
         try m.start(keepAlive: true)
         lock.lock()
         mic = m
         lock.unlock()
+        #if os(macOS)
+        if wantSystem { startSystemCapture() }
+        #endif
     }
 
     /// Stops the mic, decodes whatever is left, and only then returns - the
@@ -248,14 +307,20 @@ final class MeetingAudio: @unchecked Sendable {
     func stop() async {
         lock.lock()
         let m = mic; mic = nil
-        if !current.isEmpty {
-            pending.append((blockStart, current))
-            current = []
-            blockStart = 0
+        if !micSource.current.isEmpty {
+            pending.append((micSource.blockStart, micSource.current, "我"))
+            micSource = Source()
+        }
+        if !sysSource.current.isEmpty {
+            pending.append((sysSource.blockStart, sysSource.current, "對方"))
+            sysSource = Source()
         }
         lock.unlock()
         m?.onSamples = nil
         m?.stop(keepAlive: true)
+        #if os(macOS)
+        stopSystemCapture()
+        #endif
         pump()
         while true {
             lock.lock()
@@ -270,27 +335,43 @@ final class MeetingAudio: @unchecked Sendable {
     func abort() {
         lock.lock()
         let m = mic; mic = nil
-        pending.removeAll(); current = []; blockStart = 0
+        pending.removeAll()
+        micSource = Source(); sysSource = Source()
         lock.unlock()
         m?.onSamples = nil
         m?.stop(keepAlive: true)
+        #if os(macOS)
+        stopSystemCapture()
+        #endif
     }
 
     // MARK: - internals (lock-protected state, decode on `work`)
 
-    private func ingest(_ chunk: [Float]) {
+    private func ingest(_ chunk: [Float], from id: SourceID) {
         lock.lock()
-        current.append(contentsOf: chunk)
-        let blockSamples = Int(Self.blockSeconds) * Self.rate
-        while current.count >= blockSamples {
-            let piece = Array(current.prefix(blockSamples))
-            current.removeFirst(blockSamples)
-            pending.append((blockStart, piece))
-            blockStart += Self.blockSeconds
+        switch id {
+        case .mic:
+            micSource.current.append(contentsOf: chunk)
+            cutLocked(&micSource, speaker: "我")
+        case .system:
+            sysSource.current.append(contentsOf: chunk)
+            cutLocked(&sysSource, speaker: "對方")
         }
         let shouldPump = !pending.isEmpty && !pumpRunning
         lock.unlock()
         if shouldPump { pump() }
+    }
+
+    /// Moves full blocks out of a source's open buffer into the decode queue.
+    /// Call with the lock held.
+    private func cutLocked(_ source: inout Source, speaker: String) {
+        let blockSamples = Int(Self.blockSeconds) * Self.rate
+        while source.current.count >= blockSamples {
+            let piece = Array(source.current.prefix(blockSamples))
+            source.current.removeFirst(blockSamples)
+            pending.append((source.blockStart, piece, speaker))
+            source.blockStart += Self.blockSeconds
+        }
     }
 
     private func pump() {
@@ -325,7 +406,7 @@ final class MeetingAudio: @unchecked Sendable {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 let end = next.0 + Double(next.1.count) / Double(Self.rate)
-                feed?.push(TranscriptChunk(start: next.0, end: end, text: trimmed, speaker: "我"))
+                feed?.push(TranscriptChunk(start: next.0, end: end, text: trimmed, speaker: next.2))
             }
         }
     }
