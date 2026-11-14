@@ -3,7 +3,7 @@ import CryptoKit
 import Observation
 
 struct ModelSpec: Identifiable, Hashable {
-    enum Role: String { case asr, llm }
+    enum Role: String { case asr, llm, diarization }
     let id: String
     let role: Role
     let title: String
@@ -64,6 +64,16 @@ enum ModelCatalog {
                   url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf")!,
                   file: "llm/Qwen3.5-4B-Q4_K_M.gguf", bytes: 2_740_937_888,
                   sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", required: false),
+        ModelSpec(id: "diar-segmentation-pyannote3", role: .diarization, title: "說話人切分 pyannote 3.0",
+                  summary: "會議結束時分辨說話人的切分模型(sherpa-onnx,int8),1.5 MB",
+                  url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0/resolve/main/model.int8.onnx")!,
+                  file: "diarization/seg-pyannote3.int8.onnx", bytes: 1_540_506,
+                  sha256: "d582f4b4c6b48205de7e0643c57df0df5615a3c176189be3fc461e9d18827b5d", required: false),
+        ModelSpec(id: "diar-embedding-campplus", role: .diarization, title: "聲紋嵌入 CAM++",
+                  summary: "3D-Speaker 中文聲紋嵌入,27 MB;要換別的嵌入模型改這一條即可",
+                  url: URL(string: "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx")!,
+                  file: "diarization/campplus.onnx", bytes: 28_281_138,
+                  sha256: "f682b514c05d947ee3fa91cd6ec6c5c7543479a128373fa29b1faedccd21fd11", required: false),
     ]
 
     static func spec(_ id: String) -> ModelSpec? { all.first { $0.id == id } }
@@ -121,6 +131,15 @@ final class ModelManager {
     func llmPath(selectedID: String) -> URL? {
         guard let s = ModelCatalog.spec(selectedID), s.role == .llm, status(of: s) == .ready else { return nil }
         return fileURL(s)
+    }
+
+    /// Local paths of the diarization models, nil until both are downloaded.
+    /// Meeting mode (slice D) reads these at the end of a meeting.
+    var diarizationFiles: (segmentation: URL, embedding: URL)? {
+        guard let seg = ModelCatalog.spec("diar-segmentation-pyannote3"),
+              let emb = ModelCatalog.spec("diar-embedding-campplus"),
+              status(of: seg) == .ready, status(of: emb) == .ready else { return nil }
+        return (fileURL(seg), fileURL(emb))
     }
 
     /// Folder holding the ASR model and its tokens file (the ASR engine loads from here).
