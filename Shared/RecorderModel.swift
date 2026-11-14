@@ -107,13 +107,15 @@ final class RecorderModel {
                 Self.log.error("decode failed: \(error.localizedDescription, privacy: .public)")
                 raw = ""
             }
+            let candidates = engine.lastCandidates
             spool?.close()
             AudioSpool.prune()
             Task { @MainActor in
-                let result = RecordingResult(
+                var result = RecordingResult(
                     id: UUID(), startedAt: started, duration: duration,
                     rawText: raw, wavURL: wavURL
                 )
+                result.candidates = candidates
                 self.lastResult = result
                 self.partialText = ""
                 self.phase = .idle
