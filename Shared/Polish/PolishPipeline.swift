@@ -59,11 +59,24 @@ final class PolishModel {
     private var workingText = ""
     private var lastMode: PolishMode = .refine(.normal)
 
-    private let llama: LlamaPolishEngine
-    private let fallback = FallbackPolishEngine()
+    @ObservationIgnored private let bridgeOverride: (any LlamaBridge)?
+    @ObservationIgnored private let locator: PolishModelLocator
+    @ObservationIgnored private let fallback = FallbackPolishEngine()
+
+    /// Resolved per run, not once: 示範模式 can be switched on while the app is
+    /// running, and the very next take should use it. Building the engine is
+    /// cheap (a bridge handle plus a locator); loading the GGUF is not, and that
+    /// belongs to the bridge.
+    private var llama: LlamaPolishEngine {
+        let bridge = bridgeOverride ?? (AurinkDemoMode.isOn ? FakeLlamaBridge() : nil)
+        return LlamaPolishEngine(bridge: bridge, locator: locator)
+    }
 
     init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
-        llama = LlamaPolishEngine(bridge: bridge, locator: locator)
+        // The real app passes LlamaCppBridge() here once llama.cpp is linked, and
+        // nothing else moves; demo mode swaps in the fake GGUF runtime.
+        bridgeOverride = bridge
+        self.locator = locator
         let saved = UserDefaults(suiteName: PolishModelLocator.suiteName)?
             .string(forKey: "aurink.polish.tone")
         tone = PolishTone(raw: saved)
@@ -177,9 +190,10 @@ final class PolishModel {
         let request = PolishRequest(
             text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
         )
+        let llamaEngine = llama
         let engine: any PolishEngine
-        if llama.isAvailable && settings.polishWithModel {
-            engine = llama
+        if llamaEngine.isAvailable && settings.polishWithModel {
+            engine = llamaEngine
         } else {
             engine = fallback
         }

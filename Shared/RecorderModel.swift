@@ -46,7 +46,11 @@ final class RecorderModel {
 
     // MARK: internals
 
-    @ObservationIgnored private let engine: any ASREngine
+    /// Injected engine (tests, previews). When nil the engine is picked lazily and
+    /// re-picked per take if the choice changed - see `engine(for:)`.
+    @ObservationIgnored private let injectedEngine: (any ASREngine)?
+    @ObservationIgnored private var engine: any ASREngine
+    @ObservationIgnored private var engineChoice: ASREngineChoice
     @ObservationIgnored private let modelsDirectory: URL?
     @ObservationIgnored private let work = DispatchQueue(label: "app.aurink.audio", qos: .userInitiated)
     @ObservationIgnored private var mic: MicCapture?
@@ -56,8 +60,24 @@ final class RecorderModel {
     @ObservationIgnored private var startedAt: Date?
 
     init(engine: (any ASREngine)? = nil, modelsDirectory: URL? = nil) {
-        self.engine = engine ?? ASREngineFactory.makeDefault()
+        let choice = ASREngineChoice.current
+        self.injectedEngine = engine
+        self.engineChoice = choice
+        self.engine = engine ?? ASREngineFactory.make(choice)
         self.modelsDirectory = modelsDirectory
+    }
+
+    /// The engine for a take starting now. Rebuilt only when the engine *choice*
+    /// changed (e.g. 示範模式 was switched on), so a real model is still loaded
+    /// once and reused instead of per take.
+    private func engineForNewTake() -> any ASREngine {
+        if let injectedEngine { return injectedEngine }
+        let choice = ASREngineChoice.current
+        if choice != engineChoice {
+            engineChoice = choice
+            engine = ASREngineFactory.make(choice)
+        }
+        return engine
     }
 
     // No deinit cleanup: RecorderModel is app-lifetime at every call site,
@@ -161,7 +181,7 @@ final class RecorderModel {
         // Capture the worker, engine and spool as locals so the audio-thread
         // closures never touch MainActor state off the main actor.
         let work = self.work
-        let engine = self.engine
+        let engine = engineForNewTake()
         let spool = self.spool
         mic.onLevel = { [weak self] l in
             Task { @MainActor [weak self] in self?.didUpdateLevel(l) }

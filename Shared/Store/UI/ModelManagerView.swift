@@ -21,7 +21,8 @@ struct ModelManagerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     section("語音辨識", ModelCatalog.all.filter { $0.role == .asr })
-                    section("潤飾", ModelCatalog.all.filter { $0.role == .llm })
+                    section("Aurink 1 模型", ModelCatalog.all.filter { $0.role == .llm && $0.aurinkTier != nil })
+                    section("其他 GGUF", ModelCatalog.all.filter { $0.role == .llm && $0.aurinkTier == nil })
                     section("說話人分離", ModelCatalog.all.filter { $0.role == .diarization })
                 }
                 .padding(.bottom, 24)

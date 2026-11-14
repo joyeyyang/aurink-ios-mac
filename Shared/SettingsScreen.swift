@@ -12,6 +12,9 @@ struct SettingsScreen: View {
     @State private var history = HistoryStore.shared
     @State private var showModels = UserDefaults.standard.bool(forKey: "aurinkModels")
     @State private var showKeywordEditor = false
+    /// Mirrored into @State so the switch redraws; the value of record lives in
+    /// AurinkDemoMode (settings suite, so it survives a relaunch).
+    @State private var demoOn = AurinkDemoMode.isOn
     @Environment(\.openURL) private var openURL
 
     var body: some View {
@@ -30,6 +33,7 @@ struct SettingsScreen: View {
                     Button { showModels = true } label: {
                         row("本地模型", modelSummary) { value("管理 →") }
                     }.buttonStyle(.plain)
+                    row("模型版本", currentTier?.tagline ?? "目前選的是替代量化") { tierPicker }
                     row("潤飾力度", "從逐字到重寫") { InkSegmented(options: ["輕", "中", "重"], selection: $settings.strength) }
                     row("語氣", nil) { value("工作訊息", dim: true) }
                     row("完成後自動貼上", nil) { InkSwitch(isOn: $settings.autoPaste) }
@@ -57,6 +61,9 @@ struct SettingsScreen: View {
                     row("完全離線", "音訊與文字不離開此裝置") { InkSwitch(isOn: $settings.offlineOnly) }
                     row("保留歷史", "僅存於本機,可隨時清除") { InkSegmented(options: ["7 天", "30 天", "∞"], selection: $settings.keepIndex) }
                 }
+                group("示範") {
+                    row("示範模式", "不載入模型,用假引擎跑完整流程。內容都會標成示範") { InkSwitch(isOn: demoBinding) }
+                }
                 Text("AURINK 1.0").font(AFont.mono(9)).tracking(2.5).foregroundStyle(Palette.grey).padding(.top, 28)
             }
             .padding(.bottom, 24)
@@ -76,6 +83,39 @@ struct SettingsScreen: View {
         let llm = ModelCatalog.spec(settings.llmModelID)
         let ready = models.asrReady && models.isReady(settings.llmModelID)
         return "\(llm?.title ?? "未選擇") · " + (ready ? "已下載" : "尚未下載")
+    }
+
+    /// The Aurink 1 tier the current choice maps to; nil for the alternative
+    /// quantisations that are not part of the lineup.
+    private var currentTier: AurinkModelID? {
+        AurinkModelID.forSpec(settings.llmModelID)
+    }
+
+    /// Light / Pro. Writes the catalog id the model manager and the engine both
+    /// read, so picking a tier here is the only step to swapping the model.
+    private var tierPicker: some View {
+        InkSegmented(
+            options: ["Light 0.8B", "Pro 2B"],
+            selection: Binding(
+                get: { currentTier == .pro ? 1 : (currentTier == .light ? 0 : -1) },
+                set: { index in
+                    switch index {
+                    case 0: settings.llmModelID = AurinkModelID.light.llmSpecID
+                    case 1: settings.llmModelID = AurinkModelID.pro.llmSpecID
+                    default: break
+                    }
+                }
+            )
+        )
+    }
+
+    /// Toggling this takes effect on the next take: `RecorderModel` re-checks the
+    /// engine choice each time a recording starts.
+    private var demoBinding: Binding<Bool> {
+        Binding(
+            get: { demoOn },
+            set: { demoOn = $0; AurinkDemoMode.set($0) }
+        )
     }
 
     private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {

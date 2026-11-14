@@ -146,21 +146,56 @@ final class SherpaASREngine: ASREngine {
 }
 #endif
 
+/// Which engine a take would use right now. Cheap to compute (no model load), so
+/// the recorder can re-check it at the start of every take and only rebuild the
+/// engine when the answer actually changed. That keeps demo mode a live toggle
+/// without paying a model load per recording.
+enum ASREngineChoice: Equatable {
+    case demo
+    case whisperCpp
+    case sherpa
+    case stub
+
+    static var current: ASREngineChoice {
+        if AurinkDemoMode.isOn { return .demo }
+        #if canImport(whisper) && !AURINK_KEYBOARD
+        if ASRModelKind.current == .whisperCppSmallQ5 { return .whisperCpp }
+        #endif
+        #if canImport(SherpaOnnxC)
+        return .sherpa
+        #else
+        return .stub
+        #endif
+    }
+}
+
 /// Picks the engine to record with: whisper.cpp when it is linked and selected,
 /// then the sherpa-onnx bridge, otherwise the honest stub (empty transcripts).
+/// Demo mode short-circuits all of it with a canned recogniser so the rest of
+/// the chain can be walked without any weights (see AurinkDemoMode).
 enum ASREngineFactory {
-    static func makeDefault() -> any ASREngine {
-        #if canImport(whisper) && !AURINK_KEYBOARD
-        if ASRModelKind.current == .whisperCppSmallQ5 {
+    static func makeDefault() -> any ASREngine { make(ASREngineChoice.current) }
+
+    static func make(_ choice: ASREngineChoice) -> any ASREngine {
+        switch choice {
+        case .demo:
+            return DemoASREngine()
+        case .whisperCpp:
+            #if canImport(whisper) && !AURINK_KEYBOARD
             let e = WhisperASREngine()
             e.keywords = { KeywordLayer.texts }
             return e
+            #else
+            return StubASREngine()
+            #endif
+        case .sherpa:
+            #if canImport(SherpaOnnxC)
+            return SherpaASREngine()
+            #else
+            return StubASREngine()
+            #endif
+        case .stub:
+            return StubASREngine()
         }
-        #endif
-        #if canImport(SherpaOnnxC)
-        return SherpaASREngine()
-        #else
-        return StubASREngine()
-        #endif
     }
 }
