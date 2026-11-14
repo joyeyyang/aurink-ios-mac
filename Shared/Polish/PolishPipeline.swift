@@ -34,6 +34,9 @@ final class PolishModel {
     /// The ASR transcript as spoken, command included - shown in the 原文 block.
     private(set) var rawText = ""
     private(set) var audioDuration: TimeInterval?
+    /// Spots the recogniser flagged as unsure (whisper candidates). Displayed
+    /// on the result screen; nothing auto-changes them.
+    private(set) var uncertain: [String] = []
     /// The spoken command that was stripped, when one matched (e.g. 「翻成英文」).
     private(set) var lastCommand: String?
     private(set) var failure: String?
@@ -79,9 +82,10 @@ final class PolishModel {
     }
 
     /// Entry point for the recorder flow: ASR text in, pipeline runs.
-    func polish(raw: String, audioDuration: TimeInterval? = nil) async {
+    func polish(raw: String, audioDuration: TimeInterval? = nil, candidates: [String] = []) async {
         rawText = raw
         self.audioDuration = audioDuration
+        uncertain = candidates
         refineResult = nil
         translations = [:]
         showingTranslation = nil
@@ -123,6 +127,7 @@ final class PolishModel {
         rawText = ""
         workingText = ""
         audioDuration = nil
+        uncertain = []
         lastCommand = nil
         failure = nil
         refineResult = nil
