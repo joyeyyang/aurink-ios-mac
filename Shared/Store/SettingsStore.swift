@@ -26,6 +26,8 @@ final class SettingsStore {
     var keywordAutoPhonetic: Bool { didSet { defaults.set(keywordAutoPhonetic, forKey: "keywordAutoPhonetic") } }
     /// Layer 3: the on-device polish model itself (off = rules only).
     var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
+    /// Mac only: meetings also capture the system audio (the other side of a call).
+    var meetingSystemAudio: Bool { didSet { defaults.set(meetingSystemAudio, forKey: "meetingSystemAudio") } }
     /// One keyword per line (or comma separated).
     var keywords: String { didSet { defaults.set(keywords, forKey: "keywords") } }
     var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
@@ -42,6 +44,7 @@ final class SettingsStore {
         keywordCorrection = defaults.object(forKey: "keywordCorrection") == nil ? true : defaults.bool(forKey: "keywordCorrection")
         keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
         keywordAutoPhonetic = defaults.bool(forKey: "keywordAutoPhonetic")
+        meetingSystemAudio = defaults.bool(forKey: "meetingSystemAudio")
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")
         keywords = defaults.string(forKey: "keywords") ?? ""
     }
