@@ -66,6 +66,9 @@ struct MacRootView: View {
         .task {
             AurinkPipeline.shared.attach(model)
             MacZeroSwitch.shared.activate(recorder: model)
+            // The HUD follows the recorder from here on, so it shows for takes
+            // started by the hotkey and by the window alike.
+            MacFloatingPanel.shared.activate(recorder: model)
         }
     }
 }
