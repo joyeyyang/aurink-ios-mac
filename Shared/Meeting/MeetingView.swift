@@ -86,6 +86,7 @@ struct MeetingView: View {
     private func summaryView(_ s: MeetingSession) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if model.diarizing { Text("標記說話人…").font(AFont.sans(13.5)).foregroundStyle(Palette.grey) }
                 if model.summarizing { Text("整理中…").font(AFont.sans(13.5)).foregroundStyle(Palette.grey) }
                 if let e = model.error { Text(e).font(AFont.sans(12.5)).foregroundStyle(Palette.ink) }
                 if let sum = s.summary {
@@ -143,6 +144,11 @@ struct MeetingView: View {
                     .font(AFont.sans(10.5, .light)).foregroundStyle(Palette.grey)
             }
             #endif
+            HStack(spacing: 8) {
+                InkSwitch(isOn: $settings.meetingDiarization)
+                Text("結束時分辨不同說話人(面對面會議),需在「設定 → 本地模型」下載說話人分離模型")
+                    .font(AFont.sans(10.5, .light)).foregroundStyle(Palette.grey)
+            }
             if !model.store.sessions.isEmpty {
                 MonoCaption(text: "過往會議", tracking: 3).padding(.top, 8)
                 ForEach(model.store.sessions.prefix(5)) { m in
