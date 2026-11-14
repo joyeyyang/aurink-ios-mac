@@ -26,6 +26,9 @@ struct RecordingResult {
     let duration: TimeInterval
     /// Raw ASR transcript of the take. Empty when the stub engine is in use.
     let rawText: String
+    /// Spots the recogniser was unsure of (whisper only). Shown on the result
+    /// screen as candidates; nothing auto-changes them.
+    var candidates: [String] = []
     /// 16 kHz mono WAV of the take on disk, when spooling was on.
     let wavURL: URL?
 }
