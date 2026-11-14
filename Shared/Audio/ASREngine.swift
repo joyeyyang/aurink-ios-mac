@@ -24,6 +24,14 @@ protocol ASREngine {
     func peekPartial() -> String
     /// Closes the stream and returns the whole utterance's transcript.
     func stopAndDecode() throws -> String
+    /// Low-confidence segments of the last decode: the places the recogniser
+    /// was unsure of. Whisper fills it; other engines leave it empty.
+    var lastCandidates: [String] { get }
+}
+
+extension ASREngine {
+    /// Default for engines with no confidence readout: no candidates.
+    var lastCandidates: [String] { [] }
 }
 
 /// Used when no recogniser module is linked into the target.
