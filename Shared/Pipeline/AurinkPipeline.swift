@@ -31,7 +31,7 @@ final class AurinkPipeline {
     @discardableResult
     func start(_ result: RecordingResult) -> Task<String, Never> {
         let task = Task { @MainActor in
-            await self.polish.polish(raw: result.rawText, audioDuration: result.duration)
+            await self.polish.polish(raw: result.rawText, audioDuration: result.duration, candidates: result.candidates)
             let final = self.polish.result?.text ?? result.rawText
             self.onFinal?(final)
             #if os(iOS)
