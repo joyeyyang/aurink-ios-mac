@@ -45,6 +45,7 @@ struct MeetingView: View {
 
     @ViewBuilder private func content(_ s: MeetingSession) -> some View {
         if s.isDemo { MonoCaption(text: "示範內容 · 不是真實錄音", color: Palette.ink).padding(.top, 10) }
+        if let e = model.error { Text(e).font(AFont.sans(12.5)).foregroundStyle(Palette.ink).padding(.top, 10) }
         if (s.ended || s.summary != nil) && tab == 1 { summaryView(s) } else { transcript(s) }
     }
 
@@ -131,8 +132,9 @@ struct MeetingView: View {
         VStack(alignment: .leading, spacing: 16) {
             Spacer()
             Text("開始一場會議").font(AFont.serif(26))
-            Text("長時間錄音,自動分段,結束後整理概要、決議與待辦,可匯出。")
+            Text("長時間錄音,自動分段,結束後整理概要、決議與待辦,可匯出。需要先在「設定 → 本地模型」下載語音模型。")
                 .font(AFont.sans(13.5)).lineSpacing(6).foregroundStyle(Palette.grey)
+            if let e = model.error { Text(e).font(AFont.sans(12.5)).foregroundStyle(Palette.ink) }
             if !model.store.sessions.isEmpty {
                 MonoCaption(text: "過往會議", tracking: 3).padding(.top, 8)
                 ForEach(model.store.sessions.prefix(5)) { m in
