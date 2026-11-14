@@ -7,6 +7,17 @@ struct RecordingScreen: View {
     var showsInkBand = true
     var onStop: () -> Void = {}
 
+    private var isFailed: Bool {
+        if case .failed = model.phase { return true }
+        return false
+    }
+
+    private var statusText: String {
+        if model.isRecording { return "錄音中" }
+        if isFailed { return "無法錄音" }
+        return "待 命"
+    }
+
     var body: some View {
         GeometryReader { geo in
             let glyph = max(72, min(150, min(geo.size.width * 0.38, geo.size.height * 0.26)))
@@ -26,10 +37,19 @@ struct RecordingScreen: View {
                 .padding(.top, 14)
                 HStack(spacing: 8) {
                     if model.isRecording { PulseDot() }
-                    Text(model.isRecording ? "錄音中" : "待 命").font(AFont.sans(12)).tracking(5)
+                    Text(statusText).font(AFont.sans(12)).tracking(5)
                 }
-                .foregroundStyle(model.isRecording ? Palette.ink : Palette.grey)
+                .foregroundStyle(model.isRecording || isFailed ? Palette.ink : Palette.grey)
                 .padding(.top, 10)
+                // A denied microphone used to be invisible here: the screen just
+                // stayed on 待命 and the tap looked ignored.
+                if case .failed(let message) = model.phase {
+                    Text(message)
+                        .font(AFont.sans(11.5)).lineSpacing(5)
+                        .multilineTextAlignment(.center)
+                        .foregroundStyle(Palette.ink)
+                        .padding(.top, 8).padding(.horizontal, 12)
+                }
                 WaveBars(active: model.isRecording, height: 44).padding(.top, 22)
                 Button(action: { if model.isRecording { model.stop(); onStop() } else { model.start() } }) {
                     HStack(spacing: 6) {

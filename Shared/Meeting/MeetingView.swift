@@ -191,6 +191,9 @@ struct MeetingView: View {
             }
         }
         .padding(.top, 12)
+        // Room under the bar: on iOS the tab bar sits right below and the labels were
+        // being clipped at the descenders.
+        .padding(.bottom, 12)
     }
 
     private func barLabel(_ t: String) -> some View {

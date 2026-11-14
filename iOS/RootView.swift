@@ -111,12 +111,17 @@ struct RecordTab: View {
     var model: RecorderModel
     var onStop: () -> Void
     @State private var ring = false
+    /// True when this tab started the take in flight. The app can end a take on
+    /// its own (trailing silence, the 120 s ceiling); that result must reach the
+    /// result sheet too, not just the ones ended by a second tap. Takes started
+    /// elsewhere (the keyboard bridge) do not steal the screen.
+    @State private var startedHere = false
 
     var body: some View {
         VStack(spacing: 0) {
             RecordingScreen(model: model, hint: "", showsInkBand: false)
             Button {
-                if model.isRecording { model.stop(); onStop() } else { model.start() }
+                if model.isRecording { startedHere = false; model.stop(); onStop() } else { startedHere = true; model.start() }
             } label: {
                 ZStack {
                     if model.isRecording {
@@ -138,6 +143,11 @@ struct RecordTab: View {
                 .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 12)
             InkRule()
             InkWave(height: 44).padding(.horizontal, 2)
+        }
+        .onChange(of: model.lastResult?.id) { _, id in
+            guard id != nil, startedHere else { return }
+            startedHere = false
+            onStop()
         }
     }
 }
