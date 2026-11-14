@@ -9,6 +9,7 @@ final class MeetingController {
     private(set) var running = false
     private(set) var elapsed: TimeInterval = 0
     private(set) var summarizing = false
+    private(set) var diarizing = false
     var error: String?
 
     let store: MeetingStore
@@ -48,7 +49,8 @@ final class MeetingController {
                 do {
                     try await audio.start(
                         feed: f, models: ModelManager.shared.asrDirectory,
-                        systemAudio: SettingsStore.shared.meetingSystemAudio
+                        systemAudio: SettingsStore.shared.meetingSystemAudio,
+                        diarize: SettingsStore.shared.meetingDiarization
                     ) { [weak self] msg in
                         Task { @MainActor in self?.error = msg }
                     }
@@ -104,11 +106,21 @@ final class MeetingController {
         guard session != nil else { return }
         pause()
         await audio?.stop()   // flushes the last open block into the feed first
+        var spans: [DiarizationSpan]?
+        if let files = ModelManager.shared.diarizationFiles,
+           SettingsStore.shared.meetingDiarization, !SettingsStore.shared.meetingSystemAudio {
+            diarizing = true
+            spans = await audio?.diarize(segmentation: files.segmentation, embedding: files.embedding)
+            diarizing = false
+        }
         audio = nil
         feed?.finish(); feed = nil
         _ = await consumer?.value
         consumer = nil
         guard var s = session else { return }
+        if let spans, !spans.isEmpty {
+            s.chunks = DiarizationMerge.relabel(s.chunks, spans: spans)
+        }
         s.duration = max(banked, s.chunks.last?.end ?? 0)
         s.segments = segmenter.segment(s.chunks)
         s.ended = true
@@ -199,6 +211,10 @@ final class MeetingAudio: @unchecked Sendable {
     }
     private var micSource = Source()
     private var sysSource = Source()
+    /// Whole-take WAV, recorded only for mic-only meetings when diarization is
+    /// on, so speakers can be split at the end. Written from the tap thread.
+    private var spool: AudioSpool?
+    private var wantDiarize = false
     /// Closed blocks waiting to be decoded: (start seconds, samples, speaker).
     private var pending: [(Double, [Float], String)] = []
     private var pumpRunning = false
@@ -208,8 +224,12 @@ final class MeetingAudio: @unchecked Sendable {
     /// Loads the model, asks for the mic, starts capturing. Throws when the
     /// model is not installed or the mic will not open; the caller ends the
     /// meeting on a throw. `systemAudio` (Mac) is best-effort: failure warns
-    /// through `onWarning` and the mic keeps recording alone.
+    /// through `onWarning` and the mic keeps recording alone. `diarize` spools
+    /// the whole take so `diarize(segmentation:embedding:)` can split speakers
+    /// after the meeting; ignored while system audio is on (that mode already
+    /// knows 我 vs 對方).
     func start(feed: MeetingFeed, models: URL?, systemAudio: Bool = false,
+               diarize: Bool = false,
                onWarning: (@Sendable (String) -> Void)? = nil) async throws {
         let engine = ASREngineFactory.makeDefault()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
@@ -232,9 +252,11 @@ final class MeetingAudio: @unchecked Sendable {
         self.feed = feed
         self.warn = onWarning
         wantSystem = systemAudio
+        wantDiarize = diarize && !systemAudio
         micSource = Source()
         sysSource = Source()
         pending = []
+        if wantDiarize { spool = try? AudioSpool() }
         lock.unlock()
         let mic = MicCapture()
         mic.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .mic) }
@@ -321,6 +343,7 @@ final class MeetingAudio: @unchecked Sendable {
         #if os(macOS)
         stopSystemCapture()
         #endif
+        spool?.close()
         pump()
         while true {
             lock.lock()
@@ -343,6 +366,22 @@ final class MeetingAudio: @unchecked Sendable {
         #if os(macOS)
         stopSystemCapture()
         #endif
+        spool?.discard()
+        spool = nil
+    }
+
+    /// Speaker spans over the whole spooled take, or nil when there is no
+    /// spool (system-audio mode, diarization off, or the sherpa module is not
+    /// linked). Heavy - runs on `work`, seconds per minute of audio - so call
+    /// it only after `stop()`.
+    func diarize(segmentation: URL, embedding: URL) async -> [DiarizationSpan]? {
+        guard wantDiarize, let url = spool?.url else { return nil }
+        return await withCheckedContinuation { cont in
+            work.async {
+                cont.resume(returning: MeetingDiarization.run(
+                    wav: url, segmentation: segmentation, embedding: embedding))
+            }
+        }
     }
 
     // MARK: - internals (lock-protected state, decode on `work`)
@@ -351,6 +390,7 @@ final class MeetingAudio: @unchecked Sendable {
         lock.lock()
         switch id {
         case .mic:
+            spool?.append(chunk)
             micSource.current.append(contentsOf: chunk)
             cutLocked(&micSource, speaker: "我")
         case .system:
