@@ -22,6 +22,7 @@ struct ModelManagerView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     section("語音辨識", ModelCatalog.all.filter { $0.role == .asr })
                     section("潤飾", ModelCatalog.all.filter { $0.role == .llm })
+                    section("說話人分離", ModelCatalog.all.filter { $0.role == .diarization })
                 }
                 .padding(.bottom, 24)
             }
