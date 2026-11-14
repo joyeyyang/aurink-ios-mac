@@ -28,6 +28,8 @@ final class SettingsStore {
     var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
     /// Mac only: meetings also capture the system audio (the other side of a call).
     var meetingSystemAudio: Bool { didSet { defaults.set(meetingSystemAudio, forKey: "meetingSystemAudio") } }
+    /// In-person meetings: split different speakers apart when the meeting ends.
+    var meetingDiarization: Bool { didSet { defaults.set(meetingDiarization, forKey: "meetingDiarization") } }
     /// One keyword per line (or comma separated).
     var keywords: String { didSet { defaults.set(keywords, forKey: "keywords") } }
     var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
@@ -45,6 +47,7 @@ final class SettingsStore {
         keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
         keywordAutoPhonetic = defaults.bool(forKey: "keywordAutoPhonetic")
         meetingSystemAudio = defaults.bool(forKey: "meetingSystemAudio")
+        meetingDiarization = defaults.object(forKey: "meetingDiarization") as? Bool ?? true
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")
         keywords = defaults.string(forKey: "keywords") ?? ""
     }
