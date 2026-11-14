@@ -22,6 +22,12 @@ final class WhisperASREngine: ASREngine {
     private(set) var lastAudio: [Float] = []
     private(set) var lastAverageTokenProbability: Double = 0
     private(set) var lastPrompt = ""
+    /// Segments whose average token probability fell below `candidateThreshold`
+    /// in the last decode. Review candidates only - the app shows them, the
+    /// keyword layer never auto-replaces them.
+    private(set) var lastCandidates: [String] = []
+    /// Average token probability below this marks a segment as a candidate.
+    static let candidateThreshold = 0.55""
 
     deinit { if let ctx { whisper_free(ctx) } }
 
@@ -51,18 +57,22 @@ final class WhisperASREngine: ASREngine {
     func stopAndDecode() throws -> String {
         guard ctx != nil else { throw ASREngineError.notInstalled }
         lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
+        lastCandidates = []
         guard let speech = EnergyGate.trim(all) else { lastRawText = ""; lastAudio = all; return "" }
         lastAudio = speech
         let prompt = WhisperPrompt.make(keywords: keywords())
         lastPrompt = prompt
         var parts: [String] = []
         var probSum = 0.0
+        var cands: [String] = []
         for r in ChunkPlanner.chunks(count: speech.count) {
             let piece = EnergyGate.padForModel(Array(speech[r]))
-            let (text, prob) = decode(piece, prompt: prompt)
+            let (text, prob, low) = decode(piece, prompt: prompt)
             probSum += prob
             parts.append(text)
+            for s in low where !cands.contains(s) { cands.append(s) }
         }
+        lastCandidates = cands
         lastAverageTokenProbability = parts.isEmpty ? 0 : probSum / Double(parts.count)
         let raw = TextStitcher.join(parts)
         lastRawText = raw
@@ -70,8 +80,8 @@ final class WhisperASREngine: ASREngine {
         return ASRPostprocess.finalText(raw: raw) ?? ""
     }
 
-    private func decode(_ audio: [Float], prompt: String) -> (String, Double) {
-        guard let ctx else { return ("", 0) }
+    private func decode(_ audio: [Float], prompt: String) -> (String, Double, [String]) {
+        guard let ctx else { return ("", 0, []) }
         var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         p.n_threads = threads
         p.translate = false
@@ -91,19 +101,32 @@ final class WhisperASREngine: ASREngine {
                 let rc = audio.withUnsafeBufferPointer { buf in
                     whisper_full(ctx, p, buf.baseAddress, Int32(buf.count))
                 }
-                guard rc == 0 else { return ("", 0) }
+                guard rc == 0 else { return ("", 0, []) }
                 var text = ""
                 var sum = 0.0
                 var n = 0
+                var low: [String] = []
                 let eot = whisper_token_eot(ctx)
                 for i in 0..<whisper_full_n_segments(ctx) {
-                    if let c = whisper_full_get_segment_text(ctx, i) { text += String(cString: c) }
+                    var segText = ""
+                    if let c = whisper_full_get_segment_text(ctx, i) {
+                        segText = String(cString: c)
+                        text += segText
+                    }
+                    var segSum = 0.0
+                    var segN = 0
                     for j in 0..<whisper_full_n_tokens(ctx, i) {
                         let d = whisper_full_get_token_data(ctx, i, j)
-                        if d.id < eot { sum += Double(d.p); n += 1 }
+                        if d.id < eot { sum += Double(d.p); n += 1; segSum += Double(d.p); segN += 1 }
+                    }
+                    // A segment the model was unsure of becomes a candidate.
+                    // Shown to the user, never auto-replaced.
+                    if segN > 0, segSum / Double(segN) < Self.candidateThreshold {
+                        let t = segText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if t.count >= 2, !ASRPostprocess.isPromptEcho(t, prompt: prompt) { low.append(t) }
                     }
                 }
-                return (text, n == 0 ? 0 : sum / Double(n))
+                return (text, n == 0 ? 0 : sum / Double(n), low)
             }
         }
     }
