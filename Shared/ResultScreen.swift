@@ -83,6 +83,14 @@ struct ResultScreen: View {
                     }
                     .padding(.top, 12)
                 }
+                if !model.uncertain.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        MonoCaption(text: "辨識不確定(未自動修改)", tracking: 3)
+                        Text(model.uncertain.joined(separator: "、"))
+                            .font(AFont.sans(12.5)).lineSpacing(5).foregroundStyle(Palette.grey)
+                    }
+                    .padding(.top, 12)
+                }
                 if !model.timings.summary.isEmpty {
                     MonoCaption(text: model.timings.summary, tracking: 1).padding(.top, 8)
                 }
