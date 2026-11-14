@@ -3,3 +3,11 @@ xcuserdata/
 build/
 DerivedData/
 *.xcuserstate
+
+# Fetched native SDKs (scripts/fetch-whisper.sh, scripts/fetch-sherpa.sh).
+# Large binaries; CI downloads them before building.
+Vendor/whisper.xcframework/
+Vendor/sherpa-onnx.xcframework/
+Vendor/onnxruntime.xcframework/
+Vendor/*.tar.bz2
+Vendor/SherpaOnnxC/c-api.h
