@@ -27,7 +27,7 @@ final class WhisperASREngine: ASREngine {
     /// keyword layer never auto-replaces them.
     private(set) var lastCandidates: [String] = []
     /// Average token probability below this marks a segment as a candidate.
-    static let candidateThreshold = 0.55""
+    static let candidateThreshold = 0.55
 
     deinit { if let ctx { whisper_free(ctx) } }
 
