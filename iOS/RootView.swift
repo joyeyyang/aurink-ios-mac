@@ -61,6 +61,9 @@ struct RootView: View {
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .task {
+            // Build the keyword + pinyin tables now, off the main thread, so the
+            // first dictation does not pay for them while the user waits.
+            KeywordLayer.warmUpInBackground()
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
                 recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))

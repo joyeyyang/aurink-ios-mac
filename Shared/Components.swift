@@ -51,15 +51,31 @@ struct WaveBars: View {
 /// Static grayscale waveform band, drawn procedurally (replaces the generated image of the preview).
 struct InkWave: View {
     var height: CGFloat = 56
+
+    /// The pseudo-random envelope, computed once for the widest band we ever
+    /// draw. This used to be regenerated inside the `Canvas` closure, so every
+    /// re-evaluation of the view (10 times a second, on the recording screen)
+    /// re-ran the generator for ~100 bars.
+    private static let shape: [CGFloat] = {
+        var out: [CGFloat] = []
+        out.reserveCapacity(maxBars)
+        var seed: UInt64 = 7
+        for i in 0..<maxBars {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            let r = Double((seed >> 33) % 1000) / 1000
+            out.append(CGFloat(r))
+        }
+        return out
+    }()
+
+    private static let maxBars = 512
+
     var body: some View {
         Canvas { ctx, size in
-            let n = max(1, Int(size.width / 4))
-            var seed: UInt64 = 7
+            let n = max(1, min(Self.maxBars, Int(size.width / 4)))
             for i in 0..<n {
-                seed = seed &* 6364136223846793005 &+ 1442695040888963407
-                let r = Double((seed >> 33) % 1000) / 1000
                 let envelope = 0.25 + 0.75 * abs(sin(Double(i) / Double(n) * .pi * 3.0))
-                let h = max(2, CGFloat(r * envelope) * size.height)
+                let h = max(2, Self.shape[i] * CGFloat(envelope) * size.height)
                 let rect = CGRect(x: CGFloat(i) * 4 + 1, y: (size.height - h) / 2, width: 2, height: h)
                 ctx.fill(Path(rect), with: .color(Palette.ink))
             }

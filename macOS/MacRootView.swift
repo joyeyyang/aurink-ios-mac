@@ -64,6 +64,9 @@ struct MacRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
         .task {
+            // Build the keyword + pinyin tables now, off the main thread, so the
+            // first dictation does not pay for them while the user waits.
+            KeywordLayer.warmUpInBackground()
             AurinkPipeline.shared.attach(model)
             MacZeroSwitch.shared.activate(recorder: model)
             // The HUD follows the recorder from here on, so it shows for takes

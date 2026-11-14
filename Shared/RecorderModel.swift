@@ -161,7 +161,32 @@ final class RecorderModel {
 
     // MARK: capture plumbing
 
+    /// Loads the recogniser first, then opens the microphone.
+    ///
+    /// The order matters: `ASREngine.start()` clears the engine's sample buffer,
+    /// so opening the mic first and arming the engine after threw away everything
+    /// said while the model was still loading - on a cold first take, around a
+    /// second of the user's speech, silently. The cost is that 準備中 now lasts as
+    /// long as the model load; nothing is lost instead.
     private func beginCapture() {
+        let engine = engineForNewTake()
+        let modelsDirectory = self.modelsDirectory
+        work.async { [weak self] in
+            do {
+                try engine.load(models: modelsDirectory)
+                try engine.start()
+            } catch {
+                Self.log.error("asr engine failed to start: \(error.localizedDescription, privacy: .public)")
+                // The take continues: the audio and WAV are still real, only
+                // the transcript will be empty. Surfaced as empty rawText.
+            }
+            Task { @MainActor in self?.startCapture(engine: engine) }
+        }
+    }
+
+    private func startCapture(engine: any ASREngine) {
+        // cancel() or a failure may have run while the model was loading.
+        guard phase == .preparing else { return }
         let mic = MicCapture()
         do {
             try mic.start()
@@ -171,6 +196,7 @@ final class RecorderModel {
         }
         self.mic = mic
         startedAt = Date()
+        elapsed = 0
         silence.reset()
         silence.timeout = silenceTimeout
         silence.minSpeech = minSpeech
@@ -181,7 +207,6 @@ final class RecorderModel {
         // Capture the worker, engine and spool as locals so the audio-thread
         // closures never touch MainActor state off the main actor.
         let work = self.work
-        let engine = engineForNewTake()
         let spool = self.spool
         mic.onLevel = { [weak self] l in
             Task { @MainActor [weak self] in self?.didUpdateLevel(l) }
@@ -197,24 +222,17 @@ final class RecorderModel {
             }
         }
 
-        work.async { [engine, modelsDirectory = self.modelsDirectory] in
-            do {
-                try engine.load(models: modelsDirectory)
-                try engine.start()
-            } catch {
-                Self.log.error("asr engine failed to start: \(error.localizedDescription, privacy: .public)")
-                // The take continues: the audio and WAV are still real, only
-                // the transcript will be empty. Surfaced as empty rawText.
-            }
-        }
-
         phase = .recording
         ticker?.cancel()
+        let started = startedAt ?? Date()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 guard let self, !Task.isCancelled else { return }
-                self.elapsed += 0.1
+                // Wall clock, not an accumulator. `Task.sleep` only guarantees
+                // "at least", so adding 0.1 per wake-up made the clock fall
+                // behind the audio and the reported take length wrong with it.
+                self.elapsed = Date().timeIntervalSince(started)
                 if self.elapsed >= self.maxDuration {
                     self.stop(reason: "達到單次錄音上限 \(Int(self.maxDuration)) 秒")
                     return

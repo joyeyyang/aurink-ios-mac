@@ -12,6 +12,22 @@ struct RecordingScreen: View {
         return false
     }
 
+    /// Isolated so the 10 Hz `elapsed` updates do not invalidate the rest of the
+    /// screen. `@Observable` tracks reads per view, so this is the whole fix.
+    private struct RecordingClock: View {
+        var model: RecorderModel
+        var size: CGFloat
+
+        var body: some View {
+            let c = formatClock(model.elapsed)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(c.main).font(AFont.mono(size))
+                if model.isRecording { Text(c.tenth).font(AFont.mono(16)).foregroundStyle(Palette.grey) }
+            }
+            .foregroundStyle(model.isRecording ? Palette.ink : Palette.grey)
+        }
+    }
+
     private var statusText: String {
         if model.isRecording { return "錄音中" }
         if isFailed { return "無法錄音" }
@@ -28,13 +44,11 @@ struct RecordingScreen: View {
                     .foregroundStyle(model.isRecording ? Palette.ink : Palette.ghost)
                     .animation(.easeInOut(duration: 0.8), value: model.isRecording)
                     .accessibilityHidden(true)
-                let c = formatClock(model.elapsed)
-                HStack(alignment: .firstTextBaseline, spacing: 0) {
-                    Text(c.main).font(AFont.mono(min(34, geo.size.width * 0.09)))
-                    if model.isRecording { Text(c.tenth).font(AFont.mono(16)).foregroundStyle(Palette.grey) }
-                }
-                .foregroundStyle(model.isRecording ? Palette.ink : Palette.grey)
-                .padding(.top, 14)
+                // The clock is the only thing that changes 10 times a second, and
+                // it lives in its own view so those updates redraw one text run
+                // instead of the whole screen (glyph, wave canvas, key caps).
+                RecordingClock(model: model, size: min(34, geo.size.width * 0.09))
+                    .padding(.top, 14)
                 HStack(spacing: 8) {
                     if model.isRecording { PulseDot() }
                     Text(statusText).font(AFont.sans(12)).tracking(5)

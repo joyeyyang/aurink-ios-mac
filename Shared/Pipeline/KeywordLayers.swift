@@ -59,6 +59,30 @@ enum KeywordLayer {
     /// The store is the single source of truth: enabled keywords only.
     static var texts: [String] { store.entries.filter { $0.isEnabled }.map { $0.text } }
 
+    /// Pays the one-off setup cost off the main thread.
+    ///
+    /// `correct()` runs on the main actor as the first step of every take, and it
+    /// is what triggers two lazy tables: the store (read from disk, plus the
+    /// one-time seed/migration) and `PinyinTable` (a base64 blob decoded into a
+    /// codepoint dictionary). Together they measured ~30 ms on the first
+    /// dictation after launch - a visible hitch exactly when the user is waiting
+    /// for their words. Calling this from a background task at launch moves it
+    /// off that path; by the time anyone speaks, the tables are built.
+    ///
+    /// Safe to call more than once, and safe off the main actor: `static let`
+    /// initialisation is `swift_once`, and nothing here mutates the store.
+    static func warmUp() {
+        _ = store.entries
+        // Touch a few characters that need the full table: a polyphone, a
+        // Taiwan reading, and the guard lexicon's first word.
+        for ch in "聽重垃公司" { _ = PinyinTable.readings(of: ch) }
+    }
+
+    /// Fire-and-forget form for the launch path.
+    static func warmUpInBackground() {
+        Task.detached(priority: .utility) { warmUp() }
+    }
+
     static func sync(_ keywords: [String], into store: KeywordStore = KeywordLayer.store) {
         for k in keywords where !store.entries.contains(where: { $0.text == k }) {
             _ = store.add(text: k)

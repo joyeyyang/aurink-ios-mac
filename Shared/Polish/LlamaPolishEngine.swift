@@ -45,8 +45,6 @@ struct PolishModelLocator: Sendable {
     /// Same key `SettingsStore.llmModelID` persists the model choice under.
     static let selectionKey = "llmModelID"
 
-    private let fileManager = FileManager.default
-
     /// The GGUF of the selected polish tier, or nil when it is not on disk.
     func activeModelURL() -> URL? {
         if let spec = selectedSpec(), exists(at: url(for: spec)) { return url(for: spec) }
@@ -81,7 +79,7 @@ struct PolishModelLocator: Sendable {
     }
 
     private func exists(at url: URL) -> Bool {
-        fileManager.fileExists(atPath: url.path)
+        FileManager.default.fileExists(atPath: url.path)
     }
 }
 
