@@ -9,9 +9,9 @@ import SwiftUI
 ///
 /// Same call sites as the old UI-only clock (`RecorderModel()`, `isRecording`,
 /// `elapsed`, `toggle()`, `start()`, `stop()`), so the existing screens work
-/// unchanged. Audio capture is real on device and in the simulator; the
-/// transcript is empty until the sherpa-onnx bridge lands — the stub engine
-/// never invents text.
+/// unchanged. Audio capture is real on device and in the simulator; with no
+/// recogniser linked or no model downloaded the transcript stays empty - the
+/// engines never invent text.
 ///
 /// Everything public is MainActor; engine and spool calls are funnelled
 /// through `work` so a slow `stopAndDecode()` never stalls the UI.
