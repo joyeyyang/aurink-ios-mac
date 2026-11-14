@@ -63,7 +63,10 @@ struct MacRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
-        .task { AurinkPipeline.shared.attach(model) }
+        .task {
+            AurinkPipeline.shared.attach(model)
+            MacZeroSwitch.shared.activate(recorder: model)
+        }
     }
 }
 
