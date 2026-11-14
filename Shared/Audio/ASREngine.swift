@@ -2,9 +2,9 @@ import Foundation
 
 /// The offline speech recogniser, behind one small protocol.
 ///
-/// The product engine is the hushkey Rust core (sherpa-onnx, Dolphin base int8
-/// — the user's model decision of 2026-11-13; see `hushkey/models/manifest.json`).
-/// That core is not ported into this repo yet, so the default implementation is
+/// The default engine is `WhisperASREngine` (whisper.cpp ggml-small-q5_1);
+/// the sherpa-onnx bridge below (Dolphin base int8) stays as the selectable
+/// fallback. When no recogniser module is linked, the factory returns
 /// `StubASREngine`: it records real audio and honestly reports that it heard
 /// nothing, rather than inventing a transcript.
 ///
@@ -26,7 +26,7 @@ protocol ASREngine {
     func stopAndDecode() throws -> String
 }
 
-/// The placeholder shipped until the sherpa-onnx bridge lands.
+/// Used when no recogniser module is linked into the target.
 ///
 /// It is deliberately honest: every transcript is empty, and `RecorderModel`
 /// surfaces that as "no engine installed" rather than fake text. Audio still
@@ -53,8 +53,8 @@ enum ASREngineError: LocalizedError {
 #if canImport(SherpaOnnxC)
 import SherpaOnnxC
 
-/// Real offline recogniser: sherpa-onnx C API. The model is chosen by `ASRModelKind`
-/// (Dolphin base int8 CTC by default, Whisper small as the alternative).
+/// Real offline recogniser: sherpa-onnx C API, the fallback choice in
+/// `ASRModelKind` (Dolphin base int8 CTC, or sherpa's own Whisper).
 /// Compiled only when the `SherpaOnnxC` module is on the include path (see
 /// scripts/fetch-sherpa.sh and Vendor/SherpaOnnxC). NOT compiled or run in this repo's CI yet.
 /// Offline (whole-utterance) decoding: no partial text while recording.
@@ -138,8 +138,8 @@ final class SherpaASREngine: ASREngine {
 }
 #endif
 
-/// Picks the engine to record with: the real sherpa-onnx engine when its module is linked,
-/// otherwise the honest stub (empty transcripts).
+/// Picks the engine to record with: whisper.cpp when it is linked and selected,
+/// then the sherpa-onnx bridge, otherwise the honest stub (empty transcripts).
 enum ASREngineFactory {
     static func makeDefault() -> any ASREngine {
         #if canImport(whisper) && !AURINK_KEYBOARD
