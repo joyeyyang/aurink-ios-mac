@@ -10,6 +10,10 @@ final class AurinkPipeline {
 
     /// The one PolishModel the result screens and the keyboard bridge share.
     let polish = PolishModel()
+
+    /// Called with each take's final text (after polish). The Mac zero-switch
+    /// flow uses it to paste at the cursor; unused on iOS.
+    var onFinal: ((String) -> Void)?
     @ObservationIgnored private var inflight: Task<String, Never>?
 
     /// Call once per recorder, at the app root.
@@ -29,6 +33,7 @@ final class AurinkPipeline {
         let task = Task { @MainActor in
             await self.polish.polish(raw: result.rawText, audioDuration: result.duration)
             let final = self.polish.result?.text ?? result.rawText
+            self.onFinal?(final)
             #if os(iOS)
             PhoneLinkClient.shared.sendResult(raw: result.rawText, text: final, duration: result.duration)
             #endif
