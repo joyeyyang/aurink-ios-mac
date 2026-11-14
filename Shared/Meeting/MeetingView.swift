@@ -4,6 +4,7 @@ import SwiftUI
 struct MeetingView: View {
     @State private var model = MeetingController()
     @State private var tab = 0
+    @Bindable private var settings = SettingsStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -135,6 +136,13 @@ struct MeetingView: View {
             Text("長時間錄音,自動分段,結束後整理概要、決議與待辦,可匯出。需要先在「設定 → 本地模型」下載語音模型。")
                 .font(AFont.sans(13.5)).lineSpacing(6).foregroundStyle(Palette.grey)
             if let e = model.error { Text(e).font(AFont.sans(12.5)).foregroundStyle(Palette.ink) }
+            #if os(macOS)
+            HStack(spacing: 8) {
+                InkSwitch(isOn: $settings.meetingSystemAudio)
+                Text("同時錄系統聲音(會議裡對方的聲音),需要「螢幕錄製」權限")
+                    .font(AFont.sans(10.5, .light)).foregroundStyle(Palette.grey)
+            }
+            #endif
             if !model.store.sessions.isEmpty {
                 MonoCaption(text: "過往會議", tracking: 3).padding(.top, 8)
                 ForEach(model.store.sessions.prefix(5)) { m in
