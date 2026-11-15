@@ -31,7 +31,23 @@ final class WhisperASREngine: ASREngine {
 
     deinit { if let ctx { whisper_free(ctx) } }
 
+    /// Serializes decode/warmup against each other; whisper_full is not
+    /// re-entrant on one context. `start`/`submit` only touch the samples
+    /// buffer (own lock) and never race a decode's model state.
+    private let opLock = NSLock()
+
+    /// One silent 0.5 s decode so the first real take is warm. Safe to call
+    /// any time after load; concurrent dictation just waits out the ~1 s.
+    func warmup() {
+        opLock.lock()
+        defer { opLock.unlock() }
+        guard ctx != nil else { return }
+        _ = decode([Float](repeating: 0, count: 8000), prompt: "")
+    }
+
     func load(models: URL?) throws {
+        opLock.lock()
+        defer { opLock.unlock() }
         if ctx != nil { return }
         guard let dir = models else { throw ASREngineError.notInstalled }
         let path = dir.appendingPathComponent(ASRModelKind.whisperCppSmallQ5.requiredFiles[0]).path
@@ -55,6 +71,8 @@ final class WhisperASREngine: ASREngine {
     func peekPartial() -> String { "" }
 
     func stopAndDecode() throws -> String {
+        opLock.lock()
+        defer { opLock.unlock() }
         guard ctx != nil else { throw ASREngineError.notInstalled }
         lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
         lastCandidates = []
@@ -83,6 +101,12 @@ final class WhisperASREngine: ASREngine {
     private func decode(_ audio: [Float], prompt: String) -> (String, Double, [String]) {
         guard let ctx else { return ("", 0, []) }
         var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
+        // The decoder's audio context defaults to the full 30 s window (1500).
+        // Audio of 15 s or less (every meeting block, most takes) fits in 768;
+        // the encoder then runs half its window, which roughly halves encode time.
+        // Longer single windows (up to 28 s) keep the full context or the tail
+        // would never be encoded.
+        p.audio_ctx = audio.count <= 15 * 16000 ? 768 : 1500
         p.n_threads = threads
         p.translate = false
         p.no_context = true
