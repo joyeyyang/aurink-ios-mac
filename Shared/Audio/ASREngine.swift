@@ -149,7 +149,33 @@ final class SherpaASREngine: ASREngine {
 /// Picks the engine to record with: whisper.cpp when it is linked and selected,
 /// then the sherpa-onnx bridge, otherwise the honest stub (empty transcripts).
 enum ASREngineFactory {
+    /// Dictation shares one whisper engine for the app's lifetime: the context
+    /// (mmap'd model + compute buffers) is loaded once and stays warm, so only
+    /// the first ever take pays a load. Meetings get their own instance from
+    /// `makeMeetingEngine` so the two features' sample buffers never mix.
+    #if canImport(whisper) && !AURINK_KEYBOARD
+    private static var sharedWhisper: WhisperASREngine?
+    private static let sharedLock = NSLock()
+    #endif
+
     static func makeDefault() -> any ASREngine {
+        #if canImport(whisper) && !AURINK_KEYBOARD
+        if ASRModelKind.current == .whisperCppSmallQ5 {
+            sharedLock.lock()
+            defer { sharedLock.unlock() }
+            if let e = sharedWhisper { return e }
+            let e = WhisperASREngine()
+            e.keywords = { KeywordLayer.texts }
+            sharedWhisper = e
+            return e
+        }
+        #endif
+        return makeMeetingEngine()
+    }
+
+    /// A fresh engine per caller (meeting mode uses this): no shared sample
+    /// buffer, and whisper's mmap makes the extra load ~0.1 s.
+    static func makeMeetingEngine() -> any ASREngine {
         #if canImport(whisper) && !AURINK_KEYBOARD
         if ASRModelKind.current == .whisperCppSmallQ5 {
             let e = WhisperASREngine()
@@ -162,5 +188,19 @@ enum ASREngineFactory {
         #else
         return StubASREngine()
         #endif
+    }
+
+    /// Loads the shared dictation engine and warms it with one silent decode,
+    /// in the background. Call once at app start; a no-op when whisper is not
+    /// linked or the model is not downloaded yet.
+    static func prewarm(models: URL?) {
+        Task.detached(priority: .utility) {
+            #if canImport(whisper) && !AURINK_KEYBOARD
+            guard ASRModelKind.current == .whisperCppSmallQ5 else { return }
+            guard let e = makeDefault() as? WhisperASREngine else { return }
+            try? e.load(models: models)
+            e.warmup()
+            #endif
+        }
     }
 }
