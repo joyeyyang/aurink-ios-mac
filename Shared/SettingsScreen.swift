@@ -11,7 +11,10 @@ struct SettingsScreen: View {
     @State private var models = ModelManager.shared
     @State private var history = HistoryStore.shared
     @State private var showModels = UserDefaults.standard.bool(forKey: "aurinkModels")
-    @State private var showKeywordEditor = false
+    /// Launch argument for the screenshot workflow, like `aurinkModels` above:
+    /// `-aurinkKeywords YES` opens the editor straight away, since it sits below
+    /// the fold and cannot be reached by a plain launch.
+    @State private var showKeywordEditor = UserDefaults.standard.bool(forKey: "aurinkKeywords")
     /// Mirrored into @State so the switch redraws; the value of record lives in
     /// AurinkDemoMode (settings suite, so it survives a relaunch).
     @State private var demoOn = AurinkDemoMode.isOn
