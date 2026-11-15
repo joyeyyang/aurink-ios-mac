@@ -61,9 +61,12 @@ final class PolishModel {
 
     private let llama: LlamaPolishEngine
     private let fallback = FallbackPolishEngine()
+    /// Kept so `unloadModel()` can drop a warm bridge context.
+    private let llamaBridge: (any LlamaBridge)?
 
     init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
         llama = LlamaPolishEngine(bridge: bridge, locator: locator)
+        llamaBridge = bridge
         let saved = UserDefaults(suiteName: PolishModelLocator.suiteName)?
             .string(forKey: "aurink.polish.tone")
         tone = PolishTone(raw: saved)
@@ -122,7 +125,15 @@ final class PolishModel {
 
     func retry() async { await run(mode: lastMode) }
 
+    /// Drops a warm bridge context (load-per-call bridges ignore it). Called
+    /// from reset; the shell should also call it on background/memory warning.
+    func unloadModel() {
+        guard let llamaBridge else { return }
+        Task { await llamaBridge.unload() }
+    }
+
     func reset() {
+        unloadModel()
         phase = .idle
         rawText = ""
         workingText = ""
@@ -177,9 +188,14 @@ final class PolishModel {
         let request = PolishRequest(
             text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
         )
+        // Model path comes from ModelManager (the catalog the downloader uses),
+        // never the locator's App Group scan - the two pointed at different
+        // folders, which kept isAvailable false even with a model downloaded.
+        var llamaResolved = llama
+        llamaResolved.resolvedModelURL = ModelManager.shared.llmPath(selectedID: settings.llmModelID)
         let engine: any PolishEngine
-        if llama.isAvailable && settings.polishWithModel {
-            engine = llama
+        if settings.polishWithModel && llamaResolved.isAvailable {
+            engine = llamaResolved
         } else {
             engine = fallback
         }
