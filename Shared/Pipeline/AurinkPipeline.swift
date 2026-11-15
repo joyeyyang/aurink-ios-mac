@@ -9,7 +9,14 @@ final class AurinkPipeline {
     static let shared = AurinkPipeline()
 
     /// The one PolishModel the result screens and the keyboard bridge share.
-    let polish = PolishModel()
+    /// With llama.cpp linked, the warm GGUF bridge is injected.
+    let polish: PolishModel = {
+        #if canImport(llama) && !AURINK_KEYBOARD
+        return PolishModel(bridge: LlamaCppBridge())
+        #else
+        return PolishModel()
+        #endif
+    }()
 
     /// Called with each take's final text (after polish). The Mac zero-switch
     /// flow uses it to paste at the cursor; unused on iOS.
