@@ -4,11 +4,22 @@ import Foundation
 /// is linked (SPM `llama.cpp`, or the hushkey C core) and injected in one line:
 /// `PolishModel(bridge: MyLlamaBridge())`.
 ///
-/// One call = load the model, run the chat, drop the model. hushkey measured
-/// why: a resident 2B costs ~1.8 GB on an iPhone, so the worker loads on demand
-/// and frees after each reply. Keep that rule here.
+/// Warm rule: hushkey unloaded after every reply because a resident 2B cost it
+/// ~1.8 GB. With mmap the OS reclaims those pages under pressure, so a bridge
+/// MAY keep the model mapped between calls - dictation polishes come in bursts,
+/// and skipping the load + prompt re-eval is the biggest LLM win (see the perf
+/// notes: load and the worked-pair prompt dominate a short call). The bridge
+/// MUST free the model on `unload()` (result screen dismissed, app background,
+/// memory warning) and MUST NOT keep it alive across backgrounding. A stateless
+/// bridge that loads per call stays valid: the default `unload()` is a no-op.
 protocol LlamaBridge: Sendable {
     func generate(messages: [LlamaMessage], maxNewTokens: Int, modelURL: URL) async throws -> String
+    /// Drop any resident model context. Default no-op for load-per-call bridges.
+    func unload() async
+}
+
+extension LlamaBridge {
+    func unload() async {}
 }
 
 /// Finds the active GGUF on disk. Models are downloaded on first launch, never
@@ -58,20 +69,27 @@ struct PolishModelLocator: Sendable {
 struct LlamaPolishEngine: PolishEngine {
     let bridge: (any LlamaBridge)?
     let locator: PolishModelLocator
+    /// Resolved by the caller (PolishModel reads ModelManager on the main actor).
+    /// When nil the locator fallback runs, which looks in the App Group Models
+    /// folders - the app's downloader writes to AppPaths.modelsDir/llm, so the
+    /// app path always goes through the resolved URL.
+    var resolvedModelURL: URL?
 
     init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
         self.bridge = bridge
         self.locator = locator
     }
 
+    private var modelURL: URL? { resolvedModelURL ?? locator.activeModelURL() }
+
     var displayName: String { "LOCAL GGUF" }
-    var isAvailable: Bool { bridge != nil && locator.activeModelURL() != nil }
+    var isAvailable: Bool { bridge != nil && modelURL != nil }
 
     func polish(_ request: PolishRequest) async throws -> PolishResult {
         let raw = request.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { throw PolishEngineError.emptyInput }
         guard let bridge else { throw PolishEngineError.engineUnavailable("llama.cpp 尚未連結") }
-        guard let modelURL = locator.activeModelURL() else { throw PolishEngineError.modelNotInstalled }
+        guard let modelURL else { throw PolishEngineError.modelNotInstalled }
         let started = Date()
         let output: String
         do {
