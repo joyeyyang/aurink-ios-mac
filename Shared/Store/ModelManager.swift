@@ -60,7 +60,7 @@ enum ModelCatalog {
                   file: "llm/Qwen3.5-2B-Q5_K_M.gguf", bytes: 1_435_238_656,
                   sha256: "1885b3a9195f8cc09da9a7a7a75afdc1e8d5cbf9fc4a499c3961dddea37098ac", required: false),
         ModelSpec(id: "llm-qwen3.5-4b-q4-k-m", role: .llm, title: "潤飾 Qwen3.5 4B · Q4",
-                  summary: "品質最好,需要明顯更多記憶體,2.6 GB",
+                  summary: "品質最好,建議在 Mac 使用,2.6 GB",
                   url: URL(string: "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf")!,
                   file: "llm/Qwen3.5-4B-Q4_K_M.gguf", bytes: 2_740_937_888,
                   sha256: "00fe7986ff5f6b463e62455821146049db6f9313603938a70800d1fb69ef11a4", required: false),
@@ -77,6 +77,19 @@ enum ModelCatalog {
     ]
 
     static func spec(_ id: String) -> ModelSpec? { all.first { $0.id == id } }
+
+    /// LLMs offered in the picker. The 4B model needs ~3 GB resident next to
+    /// whisper and the app itself, which an 8 GB iPhone cannot spare without
+    /// jetsam kills, so it is hidden there (Mac and larger iPads still see it).
+    static var visibleLLMs: [ModelSpec] {
+        let llms = all.filter { $0.role == .llm }
+        #if os(iOS)
+        if ProcessInfo.processInfo.physicalMemory < 12_000_000_000 {
+            return llms.filter { $0.id != "llm-qwen3.5-4b-q4-k-m" }
+        }
+        #endif
+        return llms
+    }
 }
 
 enum ModelStatus: Equatable {
