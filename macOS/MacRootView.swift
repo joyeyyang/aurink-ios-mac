@@ -64,6 +64,7 @@ struct MacRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
         .task {
+            ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
             AurinkPipeline.shared.attach(model)
             MacZeroSwitch.shared.activate(recorder: model)
         }
