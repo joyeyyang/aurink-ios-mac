@@ -61,6 +61,7 @@ struct RootView: View {
         .background(Palette.paper.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         .task {
+            ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
                 recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))
