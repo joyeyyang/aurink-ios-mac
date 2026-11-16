@@ -1,0 +1,24 @@
+name: shared-jvm-tests
+
+# CI for the cross-platform port. Runs the shared logic + the ported
+# selftests on the JVM. Native (NDK/desktop) builds and model downloads are
+# intentionally out of scope here; they are verified locally per PORTING.md.
+# Lives on the mirror repo (joey-yang429/aurink-ios-mac) because the main
+# repo's Actions is billing-blocked.
+
+on:
+  push:
+    branches: [port-android-windows-linux]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Shared module JVM tests
+        run: ./gradlew :shared:desktopTest --no-daemon

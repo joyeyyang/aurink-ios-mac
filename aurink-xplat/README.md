@@ -54,12 +54,25 @@ Android SDK + NDK to build (`./gradlew :androidApp:assembleDebug`); clone
 whisper.cpp and llama.cpp next to this repo or set `aurink.whisperRoot` /
 `aurink.llamaRoot`.
 
-Not yet here:
+**Phase 4: Windows + Linux desktop app — source complete, not yet
+compile-verified.** `desktopApp/`: Compose Desktop window (model downloads,
+settings, keyword editor, history), 16 kHz mic capture via javax.sound,
+global hotkey (Alt+Shift+Space; Windows via RegisterHotKey, X11 via XGrabKey,
+both through JNA), and paste-back at the cursor via clipboard + Ctrl+V.
+Also the phone-link server: an iPhone running the Swift app pairs over Wi-Fi
+and pushes takes (`LinkServer`, same wire format as `LinkProtocol`).
+Hotkey caveat: on a native Wayland session there is no X display to grab —
+the hotkey is disabled there until the compositor portal is wired; X11 and
+XWayland sessions are fine. Pairing-token verification on the link server is
+not ported yet (see the TODO in LinkServer.kt).
 
-- Phase 4 — Compose Multiplatform desktop app: hotkey (Windows OK; Wayland
-  needs the compositor portal, X11 fine), mic capture, paste-back.
-- Phase 5 — CI on the mirror repo (`joey-yang429/aurink-ios-mac`; the main
-  repo's Actions is billing-blocked).
+**Phase 5: CI** — `.github/workflows/jvm-tests.yml` runs the shared JVM tests
+on the mirror repo (`joey-yang429/aurink-ios-mac`; the main repo's Actions is
+billing-blocked).
+
+Not yet here: the desktop Compose module still needs its first
+`./gradlew :desktopApp:run` on a machine with a display to shake out
+imports/DSL (everything below it in `shared` is test-verified).
 
 ### Building the native shim (desktop)
 
