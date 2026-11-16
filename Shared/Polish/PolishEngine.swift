@@ -128,10 +128,48 @@ enum PolishGuardrail {
         "Sure", "Here is", "I'm sorry", "I am sorry",
     ]
 
-    static func validate(_ output: String) -> String? {
-        let t = PolishOutputTidy.tidy(output)
+    /// Validates one model reply and returns the text to show, or nil to fall
+    /// back to rules. Three reject rules on top of the banned openers:
+    ///   - a `<think>` block: with no usable answer after it the reply is
+    ///     rejected; a well-formed `<think>...</think>` followed by an answer
+    ///     keeps only the answer
+    ///   - language flip: the reply's dominant script differs from the input's
+    ///     (e.g. Chinese in, English reasoning out)
+    ///   - empty after tidying
+    static func validate(_ output: String, input: String? = nil) -> String? {
+        var t = PolishOutputTidy.tidy(output)
+        if t.range(of: "<think>", options: .caseInsensitive) != nil {
+            if let close = t.range(of: "</think>", options: .caseInsensitive) {
+                t = PolishOutputTidy.tidy(String(t[close.upperBound...]))
+            } else {
+                return nil   // thinking out loud, never got to the answer
+            }
+        }
         guard !t.isEmpty else { return nil }
         for opener in bannedOpeners where t.hasPrefix(opener) { return nil }
+        if let input, languageFlipped(input: input, output: t) { return nil }
         return t
+    }
+
+    /// True when the input is dominated by one script (CJK vs Latin) and the
+    /// output by the other. Digits and punctuation don't vote.
+    private static func languageFlipped(input: String, output: String) -> Bool {
+        let i = scriptCounts(input), o = scriptCounts(output)
+        guard i.cjk + i.latin >= 8, o.cjk + o.latin >= 8 else { return false }
+        let inputCJK = i.cjk * 2 >= i.cjk + i.latin
+        let outputCJK = o.cjk * 2 >= o.cjk + o.latin
+        return inputCJK != outputCJK
+    }
+
+    private static func scriptCounts(_ s: String) -> (cjk: Int, latin: Int) {
+        var cjk = 0, latin = 0
+        for scalar in s.unicodeScalars {
+            switch scalar.value {
+            case 0x4E00...0x9FFF, 0x3400...0x4DBF, 0xF900...0xFAFF: cjk += 1
+            case 0x41...0x5A, 0x61...0x7A: latin += 1
+            default: break
+            }
+        }
+        return (cjk, latin)
     }
 }

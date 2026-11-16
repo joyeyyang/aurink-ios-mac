@@ -139,7 +139,7 @@ struct LlamaPolishEngine: PolishEngine {
         } catch {
             throw PolishEngineError.inferenceFailed(String(describing: error))
         }
-        guard let cleaned = PolishGuardrail.validate(output) else {
+        guard let cleaned = PolishGuardrail.validate(output, input: raw) else {
             throw PolishEngineError.inferenceFailed("模型回覆未通過檢查")
         }
         let tier = locator.selectedModel()
