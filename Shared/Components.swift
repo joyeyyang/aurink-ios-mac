@@ -26,49 +26,74 @@ struct InkRule: View {
     var body: some View { Rectangle().fill(color).frame(height: 1) }
 }
 
-/// Animated ink-bleed strokes shown while recording. Each bar is drawn like a
-/// brush stroke wicking into paper: a sharp gradient core, a soft body, and a
-/// wide translucent halo that breathes a beat behind the core, so the band
-/// reads as ink spreading rather than as level meters.
+/// Animated ink-wash strokes shown while recording. Each stroke is a column of
+/// overlapping ink puddles filled with radial gradients, so tone darkens where
+/// puddles overlap and feathers to nothing at the edges — the 水墨 look of wet
+/// ink wicking into paper, with no hard edge anywhere. A wide pale wash behind
+/// each stroke breathes a beat behind the stroke itself, like ink still
+/// spreading after the brush lifts.
 struct WaveBars: View {
     var active: Bool
     var height: CGFloat = 44
     private static let base: [Double] = [12, 22, 34, 26, 40, 30, 18, 28, 38, 22, 14, 26, 20]
+
+    /// Deterministic per-stroke/per-puddle jitter in 0...1, so the ragged shape
+    /// is stable between frames and only the bleeding animates.
+    private static func jitter(_ stroke: Int, _ puddle: Int) -> Double {
+        var seed = UInt64(stroke &* 31 &+ puddle &* 131 &+ 7)
+        seed = seed &* 6364136223846793005 &+ 1442695040888963407
+        return Double((seed >> 33) % 1000) / 1000
+    }
 
     var body: some View {
         TimelineView(.animation(paused: !active)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
             Canvas { ctx, size in
                 let n = Self.base.count
-                let spacing: CGFloat = 9
+                let spacing: CGFloat = 10
                 let x0 = (size.width - CGFloat(n - 1) * spacing) / 2
                 for i in 0..<n {
                     let k = active ? 0.35 + 0.65 * abs(sin(t * 3.0 + Double(i) * 0.6)) : 0.35
                     let h = max(3, CGFloat(Self.base[i] * k) * height / 44)
-                    // Hand-painted irregularity: a fixed per-stroke width factor,
-                    // plus a slow sideways drift so edges wobble like wet ink.
-                    let drift: CGFloat = active ? CGFloat(sin(t * 0.9 + Double(i) * 2.3)) * 0.9 : 0
-                    let x = x0 + CGFloat(i) * spacing + drift
+                    let x = x0 + CGFloat(i) * spacing
                     let y = (size.height - h) / 2
-                    let wob = CGFloat(1 + 0.12 * sin(Double(i) * 5.1))
+                    let washColor = active ? Palette.ink : Palette.grey
                     if active {
-                        // The halo breathes slightly out of phase with the core,
-                        // like ink still spreading after the stroke lands.
+                        // Pale wide wash, breathing slightly out of phase — the
+                        // part of the ink that keeps spreading on its own.
                         let bleed = 0.5 + 0.5 * sin(t * 2.1 + Double(i) * 0.6 - 0.9)
-                        let haloW = CGFloat(6.5 + 2.5 * bleed)
-                        let haloH = h * CGFloat(1.05 + 0.10 * bleed)
-                        let haloRect = CGRect(x: x - haloW / 2, y: (size.height - haloH) / 2, width: haloW, height: haloH)
-                        ctx.fill(Path(ellipseIn: haloRect), with: .color(Palette.ink.opacity(0.05 + 0.07 * bleed)))
-                        let bodyRect = CGRect(x: x - 1.3 * wob, y: y, width: 2.6 * wob, height: h)
-                        ctx.fill(Path(roundedRect: bodyRect, cornerRadius: 1.3), with: .color(Palette.ink.opacity(0.38)))
+                        let wr = CGFloat(7.0 + 3.5 * bleed) + CGFloat(Self.jitter(i, 99)) * 2
+                        let washRect = CGRect(x: x - wr, y: y - h * 0.08, width: wr * 2, height: h * 1.16)
+                        // endRadius uses the smaller half-axis so the gradient
+                        // reaches zero before the path edge in every direction —
+                        // a larger radius would leave a crisp ellipse outline.
+                        ctx.fill(Path(ellipseIn: washRect), with: .radialGradient(
+                            Gradient(colors: [Palette.ink.opacity(0.05 + 0.05 * bleed), Palette.ink.opacity(0)]),
+                            center: CGPoint(x: x, y: size.height / 2),
+                            startRadius: 0, endRadius: min(wr, h * 0.58)))
                     }
-                    let coreColor = active ? Palette.ink : Palette.grey
-                    let coreRect = CGRect(x: x - 1.1, y: y, width: 2.2, height: h)
-                    // Gradient tips feather the stroke ends instead of a hard cut.
-                    ctx.fill(Path(roundedRect: coreRect, cornerRadius: 1.1), with: .linearGradient(
-                        Gradient(colors: [coreColor.opacity(0), coreColor, coreColor, coreColor.opacity(0)]),
-                        startPoint: CGPoint(x: x, y: y),
-                        endPoint: CGPoint(x: x, y: y + h)))
+                    // Five puddles stack the stroke; each is a soft radial wash,
+                    // offset and sized by stable jitter so the edge is ragged
+                    // like wet ink, not a geometric capsule.
+                    let puddles = 5
+                    for j in 0..<puddles {
+                        let fj = (Double(j) + 0.5) / Double(puddles)
+                        let jx = Self.jitter(i, j)
+                        let jy = Self.jitter(i, j + 50)
+                        let cx = x + CGFloat(jx - 0.5) * 3.2
+                        let cy = y + CGFloat(fj) * h + CGFloat(jy - 0.5) * 2.5
+                        let rx = CGFloat(1.8 + 1.6 * jx)
+                        let ry = h / CGFloat(puddles) * CGFloat(0.85 + 0.45 * jy)
+                        // Darker toward the middle of the stroke, paler at the
+                        // tips — the tone gradation of a real brush stroke.
+                        let mid = 1 - abs(fj - 0.5) * 2
+                        let alpha = active ? 0.25 + 0.35 * mid : 0.30
+                        ctx.fill(Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)),
+                                 with: .radialGradient(
+                                    Gradient(colors: [washColor.opacity(alpha), washColor.opacity(0)]),
+                                    center: CGPoint(x: cx, y: cy),
+                                    startRadius: 0, endRadius: min(rx, ry)))
+                    }
                 }
             }
         }
