@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Aurink</string>
+    <string name="ime_name">Aurink 語音輸入</string>
+</resources>

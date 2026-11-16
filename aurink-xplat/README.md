@@ -44,10 +44,18 @@ jfk.wav transcribed correctly through whisper.cpp `ggml-small-q5_1`, and
 Aurink 1 Light 0.8B downloaded via ModelManager (sha256 verified, installed)
 then polished real zh-TW dictation correctly (~3 s/clip on CPU).
 
+**Phase 3: Android app — source complete, not yet compile-verified.**
+`androidApp/`: the IME (`AurinkIme`: mic button → AudioRecord 16 kHz →
+`DictationPipeline` → commit at cursor), the setup screen (model downloads
+with progress, master switches, keyword editor, history), and the NDK CMake
+that builds the shim + whisper.cpp + llama.cpp per ABI. `DictationPipeline`
+itself is verified on the JVM with the real models. The module needs the
+Android SDK + NDK to build (`./gradlew :androidApp:assembleDebug`); clone
+whisper.cpp and llama.cpp next to this repo or set `aurink.whisperRoot` /
+`aurink.llamaRoot`.
+
 Not yet here:
 
-- Phase 3 — Android app: input method (IME), recording, NDK build of the shim,
-  model downloads UI.
 - Phase 4 — Compose Multiplatform desktop app: hotkey (Windows OK; Wayland
   needs the compositor portal, X11 fine), mic capture, paste-back.
 - Phase 5 — CI on the mirror repo (`joey-yang429/aurink-ios-mac`; the main
