@@ -26,7 +26,10 @@ struct InkRule: View {
     var body: some View { Rectangle().fill(color).frame(height: 1) }
 }
 
-/// Animated bars shown while recording.
+/// Animated ink-bleed strokes shown while recording. Each bar is drawn like a
+/// brush stroke wicking into paper: a sharp gradient core, a soft body, and a
+/// wide translucent halo that breathes a beat behind the core, so the band
+/// reads as ink spreading rather than as level meters.
 struct WaveBars: View {
     var active: Bool
     var height: CGFloat = 44
@@ -35,16 +38,42 @@ struct WaveBars: View {
     var body: some View {
         TimelineView(.animation(paused: !active)) { timeline in
             let t = timeline.date.timeIntervalSinceReferenceDate
-            HStack(alignment: .center, spacing: 3) {
-                ForEach(0..<Self.base.count, id: \.self) { i in
+            Canvas { ctx, size in
+                let n = Self.base.count
+                let spacing: CGFloat = 9
+                let x0 = (size.width - CGFloat(n - 1) * spacing) / 2
+                for i in 0..<n {
                     let k = active ? 0.35 + 0.65 * abs(sin(t * 3.0 + Double(i) * 0.6)) : 0.35
-                    Rectangle()
-                        .fill(active ? Palette.ink : Palette.grey)
-                        .frame(width: 2.5, height: max(3, CGFloat(Self.base[i] * k) * height / 44))
+                    let h = max(3, CGFloat(Self.base[i] * k) * height / 44)
+                    // Hand-painted irregularity: a fixed per-stroke width factor,
+                    // plus a slow sideways drift so edges wobble like wet ink.
+                    let drift: CGFloat = active ? CGFloat(sin(t * 0.9 + Double(i) * 2.3)) * 0.9 : 0
+                    let x = x0 + CGFloat(i) * spacing + drift
+                    let y = (size.height - h) / 2
+                    let wob = CGFloat(1 + 0.12 * sin(Double(i) * 5.1))
+                    if active {
+                        // The halo breathes slightly out of phase with the core,
+                        // like ink still spreading after the stroke lands.
+                        let bleed = 0.5 + 0.5 * sin(t * 2.1 + Double(i) * 0.6 - 0.9)
+                        let haloW = CGFloat(6.5 + 2.5 * bleed)
+                        let haloH = h * CGFloat(1.05 + 0.10 * bleed)
+                        let haloRect = CGRect(x: x - haloW / 2, y: (size.height - haloH) / 2, width: haloW, height: haloH)
+                        ctx.fill(Path(ellipseIn: haloRect), with: .color(Palette.ink.opacity(0.05 + 0.07 * bleed)))
+                        let bodyRect = CGRect(x: x - 1.3 * wob, y: y, width: 2.6 * wob, height: h)
+                        ctx.fill(Path(roundedRect: bodyRect, cornerRadius: 1.3), with: .color(Palette.ink.opacity(0.38)))
+                    }
+                    let coreColor = active ? Palette.ink : Palette.grey
+                    let coreRect = CGRect(x: x - 1.1, y: y, width: 2.2, height: h)
+                    // Gradient tips feather the stroke ends instead of a hard cut.
+                    ctx.fill(Path(roundedRect: coreRect, cornerRadius: 1.1), with: .linearGradient(
+                        Gradient(colors: [coreColor.opacity(0), coreColor, coreColor, coreColor.opacity(0)]),
+                        startPoint: CGPoint(x: x, y: y),
+                        endPoint: CGPoint(x: x, y: y + h)))
                 }
             }
-            .frame(height: height)
         }
+        .frame(height: height)
+        .accessibilityHidden(true)
     }
 }
 
