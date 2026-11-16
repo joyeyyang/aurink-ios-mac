@@ -135,7 +135,15 @@ final class PolishModel {
 
     func retry() async { await run(mode: lastMode) }
 
+    /// Drops a warm bridge context (load-per-call bridges ignore it). Called
+    /// from reset; the shell should also call it on background/memory warning.
+    func unloadModel() {
+        guard let bridgeOverride else { return }
+        Task { await bridgeOverride.unload() }
+    }
+
     func reset() {
+        unloadModel()
         phase = .idle
         rawText = ""
         workingText = ""
@@ -190,11 +198,13 @@ final class PolishModel {
         let request = PolishRequest(
             text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
         )
-        let llamaEngine = llama
+        // Model path comes from ModelManager (the catalog the downloader uses);
+        // the locator falls back to the selected catalog spec on disk.
+        var llamaResolved = llama
+        llamaResolved.resolvedModelURL = ModelManager.shared.llmPath(selectedID: settings.llmModelID)
         let engine: any PolishEngine
-        if llamaEngine.isAvailable && settings.polishWithModel {
-            engine = llamaEngine
-        } else {
+        if settings.polishWithModel && llamaResolved.isAvailable {
+            engine = llamaResolved        } else {
             engine = fallback
         }
         do {

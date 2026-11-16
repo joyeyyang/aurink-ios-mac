@@ -67,6 +67,7 @@ struct MacRootView: View {
             // Build the keyword + pinyin tables now, off the main thread, so the
             // first dictation does not pay for them while the user waits.
             KeywordLayer.warmUpInBackground()
+            ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
             AurinkPipeline.shared.attach(model)
             MacZeroSwitch.shared.activate(recorder: model)
             // The HUD follows the recorder from here on, so it shows for takes

@@ -1,42 +1,42 @@
 import Foundation
 
-/// What the Swift side needs from llama.cpp. This is the seam the whole
-/// GGUF layer hangs off: the real runtime is linked once (`LlamaCppBridge`,
-/// see `Shared/Polish/LlamaCppBridge.swift`) and injected in one line -
-/// `PolishModel(bridge: LlamaCppBridge())` - and nothing else in the app
-/// changes. `FakeLlamaBridge` implements the same protocol so the pipeline can
-/// be walked end to end with no weights on the device.
+/// What the Swift side needs from llama.cpp. Implemented once the GGUF runtime
+/// is linked (SPM `llama.cpp`, or the hushkey C core) and injected in one line:
+/// `PolishModel(bridge: MyLlamaBridge())`.
 ///
-/// One call = load the model, run the chat, drop the model. hushkey measured
-/// why: a resident 2B costs ~1.8 GB on an iPhone, so the worker loads on demand
-/// and frees after each reply. Keep that rule here.
+/// Warm rule: hushkey unloaded after every reply because a resident 2B cost it
+/// ~1.8 GB. With mmap the OS reclaims those pages under pressure, so a bridge
+/// MAY keep the model mapped between calls - dictation polishes come in bursts,
+/// and skipping the load + prompt re-eval is the biggest LLM win (see the perf
+/// notes: load and the worked-pair prompt dominate a short call). The bridge
+/// MUST free the model on `unload()` (result screen dismissed, app background,
+/// memory warning) and MUST NOT keep it alive across backgrounding. A stateless
+/// bridge that loads per call stays valid: the default `unload()` is a no-op.
 protocol LlamaBridge: Sendable {
-    /// Shown on the result screen next to the text.
-    var displayName: String { get }
-    /// True for the demo bridge, whose output the UI must label.
-    ///
-    /// These two must be *requirements*, not extension-only members: a bridge is
-    /// always held as `any LlamaBridge`, and a member declared only in an
-    /// extension is dispatched statically against the existential, so every
-    /// implementation would silently read back the default (this made the demo
-    /// bridge invisible and the app fall back to rules).
-    var isSimulated: Bool { get }
     func generate(messages: [LlamaMessage], maxNewTokens: Int, modelURL: URL) async throws -> String
+    /// Drop any resident model context. Default no-op for load-per-call bridges.
+    func unload() async
+    /// True only for demo/fake bridges whose output is not real inference. A
+    /// protocol REQUIREMENT, not an extension default: members that exist only
+    /// in an extension are statically dispatched on `any LlamaBridge`, so the
+    /// demo engine would never be seen.
+    var isSimulated: Bool { get }
+    /// Short tag for callers that cannot name a catalog tier.
+    var displayName: String { get }
 }
 
 extension LlamaBridge {
-    var displayName: String { "LOCAL GGUF" }
-    var isSimulated: Bool { false }
+    func unload() async {}
 }
 
 /// Finds the GGUF the user actually chose.
 ///
 /// One source of truth: `ModelCatalog` names the file, `ModelManager` downloads
 /// it into `AppPaths.modelsDir`, and the selected catalog id lives in the same
-/// settings suitethe picker writes. This used to scan two directories that the
-/// downloader never wrote to - and only their top level, while every file sits
-/// under `llm/` - so a fully downloaded model was never found and the app fell
-/// back to rules forever.
+/// settings suite the picker writes. An earlier version scanned two directories
+/// the downloader never wrote to - and only their top level, while every file
+/// sits under `llm/` - so a fully downloaded model was never found and the app
+/// fell back to rules forever.
 struct PolishModelLocator: Sendable {
     /// App Group shared with the keyboard extension.
     /// Matches the repo's bundle IDs (com.joyeyyang.aurink.*); update together
@@ -89,11 +89,18 @@ struct PolishModelLocator: Sendable {
 struct LlamaPolishEngine: PolishEngine {
     let bridge: (any LlamaBridge)?
     let locator: PolishModelLocator
+    /// Resolved by the caller (PolishModel reads ModelManager on the main actor).
+    /// When nil the locator fallback runs, which looks in the App Group Models
+    /// folders - the app's downloader writes to AppPaths.modelsDir/llm, so the
+    /// app path always goes through the resolved URL.
+    var resolvedModelURL: URL?
 
     init(bridge: (any LlamaBridge)? = nil, locator: PolishModelLocator = PolishModelLocator()) {
         self.bridge = bridge
         self.locator = locator
     }
+
+    private var modelURL: URL? { resolvedModelURL ?? locator.activeModelURL() }
 
     /// The tag on the result screen: which Aurink 1 tier produced the text.
     var displayName: String {
@@ -104,7 +111,7 @@ struct LlamaPolishEngine: PolishEngine {
     /// bridge has no weights to find, so it is available as soon as it is injected.
     var isAvailable: Bool {
         guard let bridge else { return false }
-        return bridge.isSimulated ? true : locator.activeModelURL() != nil
+        return bridge.isSimulated ? true : modelURL != nil
     }
 
     func polish(_ request: PolishRequest) async throws -> PolishResult {
@@ -118,7 +125,7 @@ struct LlamaPolishEngine: PolishEngine {
             modelURL = locator.selectedSpecURL()
                 ?? AppPaths.modelsDir.appendingPathComponent("llm/aurink-1-pro.gguf")
         } else {
-            guard let found = locator.activeModelURL() else { throw PolishEngineError.modelNotInstalled }
+            guard let found = self.modelURL else { throw PolishEngineError.modelNotInstalled }
             modelURL = found
         }
         let started = Date()

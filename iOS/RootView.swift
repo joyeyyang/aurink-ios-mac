@@ -64,6 +64,7 @@ struct RootView: View {
             // Build the keyword + pinyin tables now, off the main thread, so the
             // first dictation does not pay for them while the user waits.
             KeywordLayer.warmUpInBackground()
+            ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
                 recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))

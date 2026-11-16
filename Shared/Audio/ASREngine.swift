@@ -171,9 +171,16 @@ enum ASREngineChoice: Equatable {
 
 /// Picks the engine to record with: whisper.cpp when it is linked and selected,
 /// then the sherpa-onnx bridge, otherwise the honest stub (empty transcripts).
-/// Demo mode short-circuits all of it with a canned recogniser so the rest of
-/// the chain can be walked without any weights (see AurinkDemoMode).
 enum ASREngineFactory {
+    /// Dictation shares one whisper engine for the app's lifetime: the context
+    /// (mmap'd model + compute buffers) is loaded once and stays warm, so only
+    /// the first ever take pays a load. Meetings get their own instance from
+    /// `makeMeetingEngine` so the two features' sample buffers never mix.
+    #if canImport(whisper) && !AURINK_KEYBOARD
+    private static var sharedWhisper: WhisperASREngine?
+    private static let sharedLock = NSLock()
+    #endif
+
     static func makeDefault() -> any ASREngine { make(ASREngineChoice.current) }
 
     static func make(_ choice: ASREngineChoice) -> any ASREngine {
@@ -182,8 +189,12 @@ enum ASREngineFactory {
             return DemoASREngine()
         case .whisperCpp:
             #if canImport(whisper) && !AURINK_KEYBOARD
+            sharedLock.lock()
+            defer { sharedLock.unlock() }
+            if let e = sharedWhisper { return e }
             let e = WhisperASREngine()
             e.keywords = { KeywordLayer.texts }
+            sharedWhisper = e
             return e
             #else
             return StubASREngine()
@@ -196,6 +207,37 @@ enum ASREngineFactory {
             #endif
         case .stub:
             return StubASREngine()
+        }
+    }
+
+    /// A fresh engine per caller (meeting mode uses this): no shared sample
+    /// buffer, and whisper's mmap makes the extra load ~0.1 s.
+    static func makeMeetingEngine() -> any ASREngine {
+        #if canImport(whisper) && !AURINK_KEYBOARD
+        if ASRModelKind.current == .whisperCppSmallQ5 {
+            let e = WhisperASREngine()
+            e.keywords = { KeywordLayer.texts }
+            return e
+        }
+        #endif
+        #if canImport(SherpaOnnxC)
+        return SherpaASREngine()
+        #else
+        return StubASREngine()
+        #endif
+    }
+
+    /// Loads + warms the shared dictation engine (selected models directory)
+    /// in the background. Call once at app start; a no-op when whisper is not
+    /// linked, the model is not downloaded yet, or another engine is selected.
+    static func prewarm(models: URL?) {
+        Task.detached(priority: .utility) {
+            #if canImport(whisper) && !AURINK_KEYBOARD
+            guard ASREngineChoice.current == .whisperCpp else { return }
+            guard let e = make(.whisperCpp) as? WhisperASREngine else { return }
+            try? e.load(models: models)
+            e.warmup()
+            #endif
         }
     }
 }

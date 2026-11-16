@@ -231,7 +231,7 @@ final class MeetingAudio: @unchecked Sendable {
     func start(feed: MeetingFeed, models: URL?, systemAudio: Bool = false,
                diarize: Bool = false,
                onWarning: (@Sendable (String) -> Void)? = nil) async throws {
-        let engine = ASREngineFactory.makeDefault()
+        let engine = ASREngineFactory.makeMeetingEngine()
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             DispatchQueue.global(qos: .userInitiated).async {
                 do {
