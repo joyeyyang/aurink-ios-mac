@@ -64,7 +64,7 @@ struct RecordingScreen: View {
                         .foregroundStyle(Palette.ink)
                         .padding(.top, 8).padding(.horizontal, 12)
                 }
-                WaveBars(active: model.isRecording, height: 44).padding(.top, 22)
+                WaveBars(active: model.isRecording, level: model.level, height: 44).padding(.top, 22)
                 Button(action: { if model.isRecording { model.stop(); onStop() } else { model.start() } }) {
                     HStack(spacing: 6) {
                         KeyCap(label: "⌥"); KeyCap(label: "Space")
