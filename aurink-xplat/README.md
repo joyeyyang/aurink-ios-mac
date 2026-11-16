@@ -31,17 +31,40 @@ Targets: `androidTarget` (minSdk 26) and `jvm("desktop")` (Windows + Linux).
 
 ## Status
 
-**Phase 1 (this branch): shared logic + selftests.** Not yet here:
+**Phase 1: shared logic + selftests — done, 11/11 JVM tests pass.**
 
-- Phase 2 — inference bridge: whisper.cpp / llama.cpp bindings per platform
-  (JNI on Android, JNI/JNA on desktop; both engines already verified working
-  on Linux x86_64 with the app's exact GGUF files, and both ship
-  Android/Windows builds).
-- Phase 3 — Android app: input method (IME), recording, model downloads UI.
+**Phase 2: inference bridge — done and verified on Linux.**
+`native/src/aurink_bridge.cpp` is ONE JNI shim over whisper.cpp + llama.cpp
+that serves both the Android NDK build and the desktop JVM (same JNI class
+names). Kotlin side: `WhisperBridge` / `LlamaBridge` (asr + polish),
+`LlamaPolishEngine` (prompt building, think-block strip, guardrail) in
+commonMain, and platform `ModelDownloader`s (java.net.http on desktop,
+HttpURLConnection on Android). Verified hands-on with the app's exact models:
+jfk.wav transcribed correctly through whisper.cpp `ggml-small-q5_1`, and
+Aurink 1 Light 0.8B downloaded via ModelManager (sha256 verified, installed)
+then polished real zh-TW dictation correctly (~3 s/clip on CPU).
+
+Not yet here:
+
+- Phase 3 — Android app: input method (IME), recording, NDK build of the shim,
+  model downloads UI.
 - Phase 4 — Compose Multiplatform desktop app: hotkey (Windows OK; Wayland
   needs the compositor portal, X11 fine), mic capture, paste-back.
 - Phase 5 — CI on the mirror repo (`joey-yang429/aurink-ios-mac`; the main
   repo's Actions is billing-blocked).
+
+### Building the native shim (desktop)
+
+```sh
+cmake -B native/build -S native \
+  -DWHISPER_ROOT=/path/to/whisper.cpp \
+  -DLLAMA_ROOT=/path/to/llama-b12428 \
+  -DLLAMA_INCLUDE_DIR=/path/to/llama.h-dir \
+  -DWHISPER_LIB_DIR=/path/to/whisper.cpp/build/bin
+cmake --build native/build
+# run with: -Daurink.bridge=$PWD/native/build/libaurink_bridge.so
+# (the ggml/whisper/llama shared libraries must be next to it or on the loader path)
+```
 
 The selftests are the iOS repo's three test suites, ported as `kotlin.test`
 in `shared/src/commonTest`. **All 11 tests pass on the JVM** (verified with a

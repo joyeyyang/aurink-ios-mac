@@ -67,6 +67,28 @@ them in sync. Read this before editing anything in `shared/`.
   actuals, but was **not compile-verified here** (needs the Android SDK);
   run `./gradlew :shared:compileReleaseKotlinAndroid` once on a machine with
   the SDK.
+- **Phase 2 (inference bridge) verified end-to-end on Linux x86_64**: the JNI
+  shim (`native/src/aurink_bridge.cpp`) compiled against whisper.cpp 1.9.5 and
+  llama.cpp b12428; jfk.wav transcribed correctly through `WhisperBridge` +
+  `ASRPostprocess`; the real Aurink 1 Light 0.8B GGUF was downloaded through
+  `DesktopModelDownloader` + `ModelManager` (sha256 + size verified on
+  install) and polished two zh-TW dictation clips correctly through
+  `LlamaBridge` + `LlamaPolishEngine` (think-block strip + guardrail + tidy).
+
+### Bridge invariants (do not break)
+
+1. JNI symbol names are bound to the Kotlin class names
+   `com.aurink.core.asr.WhisperBridge` and `com.aurink.core.polish.LlamaBridge`.
+   Rename a class = rebuild the shim.
+2. `llama_tokenize` must be called with `parse_special = true` — the prompt's
+   ChatML control tokens must map to special token ids, or small models derail
+   and echo the markup as literal text.
+3. `LlamaPolishEngine` strips a leading `<think>...</think>` block before the
+   guardrail (Qwen3.5-family fine-tunes emit an empty one). The Swift engine
+   lives outside `Shared/Polish/` so this mirrors observed model behavior
+   rather than a ported line.
+4. The shim returns RAW text. Echo/loop/punctuation rejection stays in
+   `ASRPostprocess`; output validation stays in `PolishGuardrail`.
 - Inference engines were verified hands-on separately (outside this repo):
   whisper.cpp built from source transcribed with the app's exact
   `ggml-small-q5_1.bin`; llama.cpp b12428 ran a Qwen GGUF polish prompt on
