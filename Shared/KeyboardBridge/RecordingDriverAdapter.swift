@@ -93,7 +93,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         // 560557684 is '!act': iOS refused to activate an input session for an
         // app that is in the background.
         if message.contains("560557684") {
-            return "iOS 不允許在背景開啟麥克風。請先切到 Aurink App 一次,再回來按麥克風"
+            return "iOS 只能在 Aurink 前景開啟麥克風,鍵盤無法在背景錄音。請開 Aurink 錄音後貼上文字"
         }
         return message
     }
