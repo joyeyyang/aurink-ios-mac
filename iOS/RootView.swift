@@ -91,6 +91,21 @@ struct RootView: View {
             keyboardHost = host
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
+            #if targetEnvironment(simulator)
+            // Simulator-only hook for checking the warm take path:
+            // `-aurinkSelfTake 3` records for three seconds after launch and
+            // then stops, so the diagnostics show real frame counts.
+            let selfTake = args.double(forKey: "aurinkSelfTake")
+            if selfTake > 0 {
+                AurinkBridge.diag("selftake", "start \(Int(selfTake))s")
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    model.start()
+                    try? await Task.sleep(nanoseconds: UInt64(selfTake * 1_000_000_000))
+                    model.stop(reason: "self test")
+                }
+            }
+            #endif
             HistoryStore.shared.prune(keepDays: SettingsStore.shared.keepDays)
             if args.bool(forKey: "aurinkOnboarding") || (!SettingsStore.shared.onboardingDone && !args.bool(forKey: "aurinkSkipOnboarding")) {
                 showOnboarding = true
