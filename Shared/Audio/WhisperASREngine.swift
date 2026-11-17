@@ -3,7 +3,7 @@ import Foundation
 #if canImport(whisper) && !AURINK_KEYBOARD
 import whisper
 
-/// Offline recogniser on whisper.cpp (ggml-small-q5_1). Whole-utterance decode after the
+/// Offline recogniser on whisper.cpp (ggml small/medium q5). Whole-utterance decode after the
 /// energy gate; audio over ~28 s is cut into 15 s windows with 1 s overlap and stitched.
 /// The prompt is a sentence that names the user's keywords: it biases the decoder only.
 /// Output that merely echoes the prompt, or loops on one phrase, is dropped. Result is
@@ -45,12 +45,17 @@ final class WhisperASREngine: ASREngine {
         _ = decode([Float](repeating: 0, count: 8000), prompt: "")
     }
 
+    /// Which ggml tier the loaded context holds, so a model switch reloads.
+    private(set) var loadedKind: ASRModelKind?
+
     func load(models: URL?) throws {
         opLock.lock()
         defer { opLock.unlock() }
-        if ctx != nil { return }
+        let kind: ASRModelKind = ASRModelKind.current.isWhisperCpp ? ASRModelKind.current : .whisperCppSmallQ5
+        if ctx != nil && loadedKind == kind { return }
+        if let old = ctx { whisper_free(old); ctx = nil; loadedKind = nil }
         guard let dir = models else { throw ASREngineError.notInstalled }
-        let path = dir.appendingPathComponent(ASRModelKind.whisperCppSmallQ5.requiredFiles[0]).path
+        let path = dir.appendingPathComponent(kind.requiredFiles[0]).path
         guard FileManager.default.fileExists(atPath: path) else { throw ASREngineError.notInstalled }
         var cp = whisper_context_default_params()
         #if targetEnvironment(simulator)
@@ -58,6 +63,7 @@ final class WhisperASREngine: ASREngine {
         #endif
         ctx = whisper_init_from_file_with_params(path, cp)
         if ctx == nil { throw ASREngineError.notInstalled }
+        loadedKind = kind
     }
 
     func start() throws {

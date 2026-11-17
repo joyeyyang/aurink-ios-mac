@@ -58,7 +58,7 @@ struct OnboardingView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var requiredSpecs: [ModelSpec] { ModelCatalog.all.filter { $0.role == .asr || $0.id == settings.llmModelID } }
+    private var requiredSpecs: [ModelSpec] { ModelCatalog.all.filter { $0.required || $0.id == settings.llmModelID } }
     private var downloading: Bool {
         requiredSpecs.contains { if case .downloading = manager.status(of: $0) { return true }; return false }
     }

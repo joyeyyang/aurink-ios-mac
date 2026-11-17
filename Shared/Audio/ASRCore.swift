@@ -8,6 +8,7 @@ enum ASRModelKind: String, CaseIterable, Sendable {
     case dolphinBaseInt8
     case whisperSmall            // sherpa-onnx Whisper (int8 onnx), not used by default
     case whisperCppSmallQ5       // whisper.cpp ggml-small-q5_1, selected for on-phone ASR
+    case whisperCppMediumQ5      // whisper.cpp ggml-medium-q5_0, more accurate but slower
 
     static let defaultsKey = "asrModelKind"
 
@@ -22,6 +23,19 @@ enum ASRModelKind: String, CaseIterable, Sendable {
         case .dolphinBaseInt8: return ["model.int8.onnx", "tokens.txt"]
         case .whisperSmall: return ["small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"]
         case .whisperCppSmallQ5: return ["ggml-small-q5_1.bin"]
+        case .whisperCppMediumQ5: return ["ggml-medium-q5_0.bin"]
+        }
+    }
+
+    /// True for the whisper.cpp ggml tiers (small/medium), which WhisperASREngine handles.
+    var isWhisperCpp: Bool { self == .whisperCppSmallQ5 || self == .whisperCppMediumQ5 }
+
+    /// The kind whose PRIMARY model file this catalog spec downloads (dolphin's
+    /// tokens row maps to nothing, so selection controls land on the model row).
+    static func forSpec(_ spec: ModelSpec) -> ASRModelKind? {
+        guard spec.role == .asr else { return nil }
+        return allCases.first { kind in
+            kind.requiredFiles.first.map { spec.file.hasSuffix("/" + $0) } ?? false
         }
     }
 

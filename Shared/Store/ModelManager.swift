@@ -25,8 +25,13 @@ enum ModelCatalog {
     static var asrFolder: String {
         UserDefaults.standard.string(forKey: "asrModelKind") == "dolphinBaseInt8" ? "asr/dolphin/" : "asr/whisper-cpp/"
     }
-    /// Only the files of the selected speech model; the other model's files never block or download.
-    static var activeASR: [ModelSpec] { all.filter { $0.role == .asr && $0.file.hasPrefix(asrFolder) } }
+    /// Only the files of the selected speech model; the other models' files never block or download.
+    static var activeASR: [ModelSpec] {
+        let files = ASRModelKind.current.requiredFiles
+        return all.filter { spec in
+            spec.role == .asr && files.contains { spec.file.hasSuffix("/" + $0) }
+        }
+    }
 
     static let all: [ModelSpec] = [
         ModelSpec(id: "asr-whisper-cpp-small-q5", role: .asr, title: "語音辨識 Whisper small",
@@ -34,6 +39,11 @@ enum ModelCatalog {
                   url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin")!,
                   file: "asr/whisper-cpp/ggml-small-q5_1.bin", bytes: 190_085_487,
                   sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", required: true),
+        ModelSpec(id: "asr-whisper-cpp-medium-q5", role: .asr, title: "語音辨識 Whisper medium",
+                  summary: "whisper.cpp medium q5,比 small 更準但較慢,539 MB",
+                  url: URL(string: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium-q5_0.bin")!,
+                  file: "asr/whisper-cpp/ggml-medium-q5_0.bin", bytes: 539_212_467,
+                  sha256: "19fea4b380c3a618ec4723c3eef2eb785ffba0d0538cf43f8f235e7b3b34220f", required: false),
         ModelSpec(id: "asr-dolphin-base-int8", role: .asr, title: "語音辨識 Dolphin base",
                   summary: "40 種東方語言、22 種中文方言(含閩南語),99 MB",
                   url: URL(string: "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/main/model.int8.onnx")!,

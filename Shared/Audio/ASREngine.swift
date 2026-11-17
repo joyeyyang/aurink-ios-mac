@@ -92,7 +92,7 @@ final class SherpaASREngine: ASREngine {
         case .dolphinBaseInt8:
             cfg.model_config.dolphin.model = cstr(dir.appendingPathComponent("model.int8.onnx").path)
             cfg.model_config.tokens = cstr(dir.appendingPathComponent("tokens.txt").path)
-        case .whisperCppSmallQ5:
+        case .whisperCppSmallQ5, .whisperCppMediumQ5:
             throw ASREngineError.notInstalled   // handled by WhisperASREngine, not sherpa-onnx
         case .whisperSmall:
             cfg.model_config.whisper.encoder = cstr(dir.appendingPathComponent("small-encoder.int8.onnx").path)
@@ -159,7 +159,7 @@ enum ASREngineChoice: Equatable {
     static var current: ASREngineChoice {
         if AurinkDemoMode.isOn { return .demo }
         #if canImport(whisper) && !AURINK_KEYBOARD
-        if ASRModelKind.current == .whisperCppSmallQ5 { return .whisperCpp }
+        if ASRModelKind.current.isWhisperCpp { return .whisperCpp }
         #endif
         #if canImport(SherpaOnnxC)
         return .sherpa
@@ -214,7 +214,7 @@ enum ASREngineFactory {
     /// buffer, and whisper's mmap makes the extra load ~0.1 s.
     static func makeMeetingEngine() -> any ASREngine {
         #if canImport(whisper) && !AURINK_KEYBOARD
-        if ASRModelKind.current == .whisperCppSmallQ5 {
+        if ASRModelKind.current.isWhisperCpp {
             let e = WhisperASREngine()
             e.keywords = { KeywordLayer.texts }
             return e

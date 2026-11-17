@@ -49,7 +49,9 @@ struct ModelManagerView: View {
 
     private func row(_ spec: ModelSpec) -> some View {
         let st = manager.status(of: spec)
-        let selected = spec.role == .llm && settings.llmModelID == spec.id
+        let selected = spec.role == .llm
+            ? settings.llmModelID == spec.id
+            : spec.role == .asr && ASRModelKind.forSpec(spec) == ASRModelKind.current
         return VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -83,6 +85,9 @@ struct ModelManagerView: View {
             HStack(spacing: 14) {
                 if spec.role == .llm && !selected {
                     link("使用") { settings.llmModelID = spec.id }
+                }
+                if spec.role == .asr, let kind = ASRModelKind.forSpec(spec), kind != ASRModelKind.current {
+                    link("使用") { ASRModelKind.current = kind; manager.refresh() }
                 }
                 link("刪除") { confirmDelete = spec }
             }
