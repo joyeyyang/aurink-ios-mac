@@ -15,6 +15,7 @@ enum AppTab: CaseIterable {
 /// iPhone shell. Everything is flexible: stacks, spacers and safe areas, no fixed device size,
 /// so it adapts from iPhone SE to Pro Max (tuned on 393 x 852 pt, iPhone 15 Pro).
 struct RootView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: AppTab = RootView.launchTab()
     @State private var showOnboarding = false
     @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
@@ -69,7 +70,13 @@ struct RootView: View {
             // Open the microphone now, while the app is in the foreground, and
             // keep it open: iOS hands a backgrounded take buffers full of zeros
             // if the session was activated after the app left the foreground.
-            if SettingsStore.shared.standby { model.startWarmCapture() }
+            if SettingsStore.shared.standby {
+                model.startWarmCapture()
+                // The silent playback loop is only a safety net now: if the
+                // microphone cannot be opened, it still keeps the process alive
+                // so the keyboard gets an answer instead of timing out.
+                StandbyAudio.shared.start()
+            }
             #endif
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
@@ -92,6 +99,14 @@ struct RootView: View {
         .onOpenURL { url in
             if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
             else { keyboardHost?.handle(url: url) }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            #if os(iOS)
+            // Foreground is the only place a microphone can be (re)opened, so
+            // re-arm the warm input every time we come back: a no-op when it is
+            // still open, a retry when it was lost (`!act` after backgrounding).
+            if phase == .active, SettingsStore.shared.standby { model.startWarmCapture() }
+            #endif
         }
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingView(onFinish: { showOnboarding = false })
@@ -162,7 +177,13 @@ struct RecordTab: View {
         }
         .onChange(of: SettingsStore.shared.standby) { _, on in
             #if os(iOS)
-            if on { model.startWarmCapture() } else { model.stopWarmCapture() }
+            if on {
+                model.startWarmCapture()
+                StandbyAudio.shared.start()
+            } else {
+                model.stopWarmCapture()
+                StandbyAudio.shared.stop()
+            }
             #endif
         }
         .onChange(of: model.lastResult?.id) { _, id in

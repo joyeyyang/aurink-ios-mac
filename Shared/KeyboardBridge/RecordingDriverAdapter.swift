@@ -81,7 +81,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             }
         }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw DictationError(errorDescription: "沒有辨識到聲音,請再說一次")
+            throw DictationError(errorDescription: "沒有收到聲音,請再說一次(若一直如此,請先開啟 Aurink App 一次)")
         }
         return text
     }
