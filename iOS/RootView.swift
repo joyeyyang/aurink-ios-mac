@@ -66,9 +66,10 @@ struct RootView: View {
             KeywordLayer.warmUpInBackground()
             ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
             #if os(iOS)
-            // Keep the process alive in the background so the keyboard can
-            // dictate without opening the app (see StandbyAudio).
-            if SettingsStore.shared.standby { StandbyAudio.shared.start() }
+            // Open the microphone now, while the app is in the foreground, and
+            // keep it open: iOS hands a backgrounded take buffers full of zeros
+            // if the session was activated after the app left the foreground.
+            if SettingsStore.shared.standby { model.startWarmCapture() }
             #endif
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
@@ -158,6 +159,11 @@ struct RecordTab: View {
                 .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 12)
             InkRule()
             InkWave(height: 44).padding(.horizontal, 2)
+        }
+        .onChange(of: SettingsStore.shared.standby) { _, on in
+            #if os(iOS)
+            if on { model.startWarmCapture() } else { model.stopWarmCapture() }
+            #endif
         }
         .onChange(of: model.lastResult?.id) { _, id in
             guard id != nil, startedHere else { return }

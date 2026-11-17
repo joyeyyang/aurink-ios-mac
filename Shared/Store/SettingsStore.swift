@@ -41,8 +41,10 @@ final class SettingsStore {
     var standby: Bool {
         didSet {
             defaults.set(standby, forKey: "standby")
+            // The microphone is what keeps the app alive now; RootView reacts to
+            // this change and opens/closes the warm input.
             #if os(iOS) && !AURINK_KEYBOARD
-            if standby { StandbyAudio.shared.start() } else { StandbyAudio.shared.stop() }
+            if !standby { StandbyAudio.shared.stop() }
             #endif
         }
     }
