@@ -41,9 +41,11 @@ jobs:
             destination: platform=macOS
     steps:
       - uses: actions/checkout@v4
-      - name: Fetch whisper.xcframework
+      - name: Fetch llama.xcframework + whisper.xcframework
         run: |
+          sh scripts/fetch-llama.sh
           sh scripts/fetch-whisper.sh
+          ls Vendor/llama.xcframework Vendor/whisper.xcframework
           ls Vendor/whisper.xcframework
           find Vendor/whisper.xcframework -maxdepth 3 -name "*.a" -o -maxdepth 3 -name "whisper" -type f | head
           for f in $(find Vendor/whisper.xcframework -maxdepth 3 -type f \( -name whisper -o -name "*.a" \)); do echo "$f"; lipo -info "$f" || true; file "$f"; done
