@@ -9,6 +9,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         session.insert = { [weak self] text in self?.textDocumentProxy.insertText(text) }
+        AurinkBridge.diag("kb.lifecycle", "viewDidLoad fullAccess=\(hasFullAccess)")
         session.openURL = { [weak self] url in self?.openContainingApp(url) }
         let bar = KeyboardSessionView(
             session: session,

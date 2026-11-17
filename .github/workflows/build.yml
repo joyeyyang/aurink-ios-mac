@@ -47,6 +47,8 @@ jobs:
           ls Vendor/whisper.xcframework
           find Vendor/whisper.xcframework -maxdepth 3 -name "*.a" -o -maxdepth 3 -name "whisper" -type f | head
           for f in $(find Vendor/whisper.xcframework -maxdepth 3 -type f \( -name whisper -o -name "*.a" \)); do echo "$f"; lipo -info "$f" || true; file "$f"; done
+      - name: Fetch llama.xcframework (GGUF polish runtime, built from source)
+        run: sh scripts/fetch-llama.sh
       - name: Xcode version
         run: xcodebuild -version
       - name: Build ${{ matrix.scheme }}

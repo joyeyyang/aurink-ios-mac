@@ -82,7 +82,14 @@ final class WhisperASREngine: ASREngine {
         guard ctx != nil else { throw ASREngineError.notInstalled }
         lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
         lastCandidates = []
-        guard let speech = EnergyGate.trim(all) else { lastRawText = ""; lastAudio = all; return "" }
+        // The gate trims silence, it is not a speech detector: if it finds no
+        // clear speech but there is enough audio, hand the whole clip to whisper
+        // and let its own no-speech detection decide. Rejecting here turned a
+        // quiet-but-real take into "沒有辨識到聲音" with a 0 ms decode.
+        let trimmed = EnergyGate.trim(all)
+        guard let speech = trimmed ?? (all.count >= EnergyGate.minModelSamples ? all : nil) else {
+            lastRawText = ""; lastAudio = all; return ""
+        }
         lastAudio = speech
         let prompt = WhisperPrompt.make(keywords: keywords())
         lastPrompt = prompt
@@ -102,6 +109,17 @@ final class WhisperASREngine: ASREngine {
         lastRawText = raw
         if ASRPostprocess.isPromptEcho(raw, prompt: prompt) || ASRPostprocess.isRepetitionLoop(raw) { return "" }
         return ASRPostprocess.finalText(raw: raw) ?? ""
+    }
+
+    /// Frees the whisper context (model + Metal buffers). Called on app
+    /// termination: whisper.cpp's bundled ggml asserts in `ggml_metal_rsets_free`
+    /// if its Metal resource sets are still alive when the process tears down,
+    /// which aborts the app on quit.
+    func unload() {
+        opLock.lock()
+        defer { opLock.unlock() }
+        if let ctx { whisper_free(ctx) }
+        ctx = nil
     }
 
     private func decode(_ audio: [Float], prompt: String) -> (String, Double, [String]) {

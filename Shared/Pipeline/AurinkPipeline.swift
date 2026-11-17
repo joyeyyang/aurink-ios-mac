@@ -11,7 +11,7 @@ final class AurinkPipeline {
     /// The one PolishModel the result screens and the keyboard bridge share.
     /// With llama.cpp linked, the warm GGUF bridge is injected.
     let polish: PolishModel = {
-        #if canImport(llama) && !AURINK_KEYBOARD
+        #if AURINK_LLAMA && !AURINK_KEYBOARD
         return PolishModel(bridge: LlamaCppBridge())
         #else
         return PolishModel()

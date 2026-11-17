@@ -29,22 +29,61 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             Task { @MainActor in cont.resume(returning: await self.polish(text)) }
         }
         recorder.start()
-        // Wait for .preparing to resolve into .recording or .failed.
-        for _ in 0..<50 {
+        AurinkBridge.diag("drv.start", "requested")
+        // Wait for .preparing to resolve into .recording or .failed. A cold start
+        // (first take after a relaunch) loads whisper before opening the mic, so
+        // this is seconds, not milliseconds; the keyboard shows "準備中" meanwhile.
+        for _ in 0..<150 {
             switch recorder.phase {
-            case .recording: return
-            case .failed(let m): throw DictationError(errorDescription: m)
+            case .recording:
+                AurinkBridge.diag("drv.start", "recording")
+                return
+            case .failed(let m):
+                throw DictationError(errorDescription: m)
             default: try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
-        throw DictationError(errorDescription: "麥克風沒有啟動")
+        throw DictationError(errorDescription: "麥克風沒有啟動,請再按一次")
     }
 
     func stopDictation() async throws -> String {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
+        // The user can hit stop while the engine is still preparing. Dropping the
+        // take there left the keyboard spinning forever (nothing ever resumed
+        // the continuation), so give preparation a moment to finish first.
+        if recorder.phase != .recording {
+            for _ in 0..<40 {
+                switch recorder.phase {
+                case .recording: break
+                case .failed(let m): throw DictationError(errorDescription: m)
+                default: try await Task.sleep(nanoseconds: 100_000_000); continue
+                }
+                break
+            }
+        }
+        guard recorder.phase == .recording else {
+            recorder.cancel()
+            AurinkBridge.diag("drv.stop", "not recording, cancelled")
+            throw DictationError(errorDescription: "還沒開始錄音,請再說一次")
+        }
+
+        let text: String = try await withCheckedThrowingContinuation { cont in
             waiter = cont
             recorder.stop()
+            AurinkBridge.diag("drv.stop", "stop requested")
+            // Never leave the keyboard waiting on a take that will not finish
+            // (decode stuck, model unloaded underneath us).
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                guard let self, let pending = self.waiter else { return }
+                self.waiter = nil
+                AurinkBridge.diag("drv.stop", "timed out waiting for transcript")
+                pending.resume(throwing: DictationError(errorDescription: "辨識逾時,請再試一次"))
+            }
         }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw DictationError(errorDescription: "沒有辨識到聲音,請再說一次")
+        }
+        return text
     }
 
     func cancelDictation() {
@@ -52,5 +91,6 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         waiter = nil
         recorder.cancel()
         recorder.onResult = previousOnResult
+        AurinkBridge.diag("drv.cancel", "")
     }
 }

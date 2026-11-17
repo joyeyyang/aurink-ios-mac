@@ -210,6 +210,19 @@ enum ASREngineFactory {
         }
     }
 
+    /// Releases every engine this factory is holding. Call before the process
+    /// exits: whisper's bundled ggml aborts in its Metal teardown if a context
+    /// is still mapped, which turns quitting the app into a crash.
+    static func shutdown() {
+        #if canImport(whisper) && !AURINK_KEYBOARD
+        sharedLock.lock()
+        let engine = sharedWhisper
+        sharedWhisper = nil
+        sharedLock.unlock()
+        engine?.unload()
+        #endif
+    }
+
     /// A fresh engine per caller (meeting mode uses this): no shared sample
     /// buffer, and whisper's mmap makes the extra load ~0.1 s.
     static func makeMeetingEngine() -> any ASREngine {

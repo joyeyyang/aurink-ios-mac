@@ -65,9 +65,20 @@ struct RootView: View {
             // first dictation does not pay for them while the user waits.
             KeywordLayer.warmUpInBackground()
             ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
+            #if os(iOS)
+            // Keep the process alive in the background so the keyboard can
+            // dictate without opening the app (see StandbyAudio).
+            if SettingsStore.shared.standby { StandbyAudio.shared.start() }
+            #endif
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
-                recorder: model, polish: { _ in await AurinkPipeline.shared.finalText() }))
+                recorder: model, polish: { raw in
+                    // If the pipeline produced nothing (model not loaded, polish
+                    // skipped), insert the raw transcript rather than an empty
+                    // string: the user spoke, so something must land at the cursor.
+                    let polished = await AurinkPipeline.shared.finalText()
+                    return polished.isEmpty ? raw : polished
+                }))
             host.activate()
             keyboardHost = host
             let args = UserDefaults.standard

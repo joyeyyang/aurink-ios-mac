@@ -32,6 +32,8 @@ final class KeyboardSession: ObservableObject {
     }
 
     func tapMic() {
+        let snap = AurinkBridge.readSnapshot()
+        AurinkBridge.diag("kb.tap", "state=\(state.rawValue) fullAccess=\(hasFullAccess) appAlive=\(AurinkBridge.appIsAlive()) snap=\(snap.state.rawValue)")
         guard hasFullAccess else {
             message = "請在 設定 > 鍵盤 > Aurink 開啟「允許完整取用」"
             return
@@ -57,10 +59,14 @@ final class KeyboardSession: ObservableObject {
         elapsed = 0
         state = .launching
         if AurinkBridge.appIsAlive() {
+            AurinkBridge.diag("kb.start", "app alive, command sent")
             AurinkBridge.send(.start, sessionID: sessionID)
         } else if let url = AurinkBridge.dictationURL(sessionID: sessionID) {
-            // The app is not running: bring it to the foreground once; it records, then we return.
-            message = "正在開啟 Aurink,錄音開始後請回到原本的 App"
+            AurinkBridge.diag("kb.start", "app NOT alive, opening URL")
+            // The app is either force-quit or standby is off. Opening it is a
+            // one-time recovery: once it has run with standby on, every later
+            // session records in the background and nothing switches apps.
+            message = "正在開啟 Aurink。之後只要背景待命開著,就能在鍵盤直接錄音"
             openURL(url)
         }
         launchTimeout?.cancel()
@@ -68,7 +74,7 @@ final class KeyboardSession: ObservableObject {
             try? await Task.sleep(nanoseconds: 12_000_000_000)
             guard let self, !Task.isCancelled, self.state == .launching else { return }
             self.state = .failed
-            self.message = "Aurink 沒有回應,請先打開 App 一次"
+            self.message = "Aurink 沒有回應。請先開啟 App 一次,並在設定開啟「背景待命」"
         }
     }
 
@@ -83,18 +89,20 @@ final class KeyboardSession: ObservableObject {
         switch snap.state {
         case .recording:
             launchTimeout?.cancel()
-            if state != .recording { message = nil; startClock(from: snap.startedAt ?? Date()) }
+            if state != .recording { AurinkBridge.diag("kb.snap", "recording"); message = nil; startClock(from: snap.startedAt ?? Date()) }
             state = .recording
         case .processing:
             stopClock(); state = .processing
         case .ready:
             stopClock()
             if !snap.consumed, let text = snap.text, !text.isEmpty {
+                AurinkBridge.diag("kb.insert", "chars=\(text.count)")
                 insert(text)
                 AurinkBridge.updateSnapshot { $0.consumed = true }
             }
             state = .idle; message = nil
         case .failed:
+            AurinkBridge.diag("kb.snap", "failed: \(snap.errorMessage ?? "-")")
             stopClock(); state = .failed; message = snap.errorMessage ?? "出了點問題"
         case .idle:
             if state == .recording || state == .processing { stopClock(); state = .idle }

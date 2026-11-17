@@ -17,7 +17,12 @@ protocol DictationSessionDriver: AnyObject {
 /// drives the `DictationSessionDriver`, and publishes state/text to the App Group.
 @MainActor
 final class KeyboardSessionHost {
-    private weak var driver: DictationSessionDriver?
+    /// Strong on purpose. The host is the only owner: `RootView` builds the
+    /// adapter inline and hands it over, so a weak reference was deallocated
+    /// immediately and every keyboard command was silently dropped - the
+    /// keyboard spun until its 12 s timeout and said "Aurink 沒有回應" even
+    /// though the app was running.
+    private let driver: DictationSessionDriver
     private var commandObserver: DarwinNotifier?
     private var heartbeat: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
@@ -42,6 +47,7 @@ final class KeyboardSessionHost {
                 _ = self
             }
         }
+        AurinkBridge.diag("app.activate", "host ready build=diag3")
         // Clean up any session left over from a previous run of the app.
         let snap = AurinkBridge.readSnapshot()
         if snap.state == .recording || snap.state == .processing || snap.state == .launching {
@@ -63,6 +69,14 @@ final class KeyboardSessionHost {
 
     private func handlePendingCommand() async {
         guard let env = AurinkBridge.readCommand(), env.issuedAt > lastHandled else { return }
+        // A command older than this is left over from a previous run: the app
+        // may have been launched by the keyboard minutes later, and acting on a
+        // stale "start" would begin recording with nobody pressing anything.
+        guard Date().timeIntervalSince(env.issuedAt) < 30 else {
+            lastHandled = env.issuedAt
+            return
+        }
+        AurinkBridge.diag("app.cmd", "\(env.command.rawValue) age=\(Int(Date().timeIntervalSince(env.issuedAt)))s")
         lastHandled = env.issuedAt
         switch env.command {
         case .start: await begin(sessionID: env.sessionID)
@@ -72,28 +86,39 @@ final class KeyboardSessionHost {
     }
 
     private func begin(sessionID: String) async {
-        guard let driver, activeSession.isEmpty || activeSession == sessionID else { return }
+        guard activeSession.isEmpty || activeSession == sessionID else {
+            AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
+            return
+        }
         activeSession = sessionID
         let started = Date()
         AurinkBridge.writeSnapshot(.init(state: .launching, sessionID: sessionID, startedAt: started))
+        AurinkBridge.diag("app.begin", "session=\(sessionID.prefix(8))")
         do {
             try await driver.startDictation()
+            AurinkBridge.diag("app.rec", "started")
             AurinkBridge.writeSnapshot(.init(state: .recording, sessionID: sessionID, startedAt: started))
             keepFresh(sessionID: sessionID, started: started)
         } catch {
+            AurinkBridge.diag("app.rec", "start failed: \(error.localizedDescription)")
             fail(sessionID: sessionID, message: "無法開始錄音:\(error.localizedDescription)")
         }
     }
 
     private func finish(sessionID: String) async {
-        guard let driver, activeSession == sessionID else { return }
+        guard activeSession == sessionID else {
+            AurinkBridge.diag("app.finish", "no such session \(sessionID.prefix(8)) (active=\(activeSession.prefix(8)))")
+            return
+        }
         refresh?.cancel()
         AurinkBridge.writeSnapshot(.init(state: .processing, sessionID: sessionID))
         do {
             let text = try await driver.stopDictation()
+            AurinkBridge.diag("app.rec", "finished chars=\(text.count)")
             activeSession = ""
             AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: sessionID, text: text))
         } catch {
+            AurinkBridge.diag("app.rec", "stop failed: \(error.localizedDescription)")
             fail(sessionID: sessionID, message: "辨識失敗:\(error.localizedDescription)")
         }
     }
@@ -101,12 +126,13 @@ final class KeyboardSessionHost {
     private func cancel(sessionID: String) {
         guard activeSession == sessionID else { return }
         refresh?.cancel()
-        driver?.cancelDictation()
+        driver.cancelDictation()
         activeSession = ""
         AurinkBridge.writeSnapshot(.init(state: .idle, sessionID: sessionID))
     }
 
     private func fail(sessionID: String, message: String) {
+        AurinkBridge.diag("app.fail", message)
         refresh?.cancel()
         activeSession = ""
         AurinkBridge.writeSnapshot(.init(state: .failed, sessionID: sessionID, errorMessage: message))

@@ -99,6 +99,11 @@ enum AurinkBridge {
         return t > 0 && now.timeIntervalSince1970 - t < heartbeatTTL
     }
 
+    // MARK: Diagnostics
+
+    /// Lifecycle breadcrumb for both processes; see `BridgeLog`.
+    static func diag(_ tag: String, _ message: String = "") { BridgeLog.write(tag, message) }
+
     // MARK: URL
 
     static func dictationURL(sessionID: String) -> URL? {

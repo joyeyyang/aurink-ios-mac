@@ -24,6 +24,12 @@ final class MicCapture {
     }
 
     private let engine = AVAudioEngine()
+    private let countLock = NSLock()
+    private var _capturedFrames = 0
+    /// Frames delivered by the input tap since `start()`. Diagnostics only: it
+    /// is how we tell "the mic was opened but iOS gave us nothing" (background
+    /// capture refused) from "we got audio and the recogniser found no speech".
+    var capturedFrames: Int { countLock.lock(); defer { countLock.unlock() }; return _capturedFrames }
     private var converter: AVAudioConverter?
     private let target = AVAudioFormat(
         commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
@@ -49,6 +55,7 @@ final class MicCapture {
     /// long recordings live inside other apps' playback and must not tear the
     /// session down between segments. Ordinary dictation leaves it false.
     func start(keepAlive: Bool = false) throws {
+        countLock.lock(); _capturedFrames = 0; countLock.unlock()
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         if keepAlive {
@@ -59,6 +66,7 @@ final class MicCapture {
                                     options: [.duckOthers, .defaultToSpeaker])
         }
         try session.setActive(true, options: .notifyOthersOnDeactivation)
+        AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
         #endif
 
         let input = engine.inputNode
@@ -86,6 +94,9 @@ final class MicCapture {
                 return buffer
             }
             guard status != .error, error == nil, out.frameLength > 0 else { return }
+            self.countLock.lock()
+            self._capturedFrames += Int(out.frameLength)
+            self.countLock.unlock()
             let samples = Array(UnsafeBufferPointer(start: channel[0], count: Int(out.frameLength)))
             self.onLevel?(Self.level(of: samples))
             self.onSamples?(samples)

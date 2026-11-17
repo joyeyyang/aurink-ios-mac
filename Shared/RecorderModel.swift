@@ -26,6 +26,10 @@ final class RecorderModel {
     private(set) var phase: RecorderPhase = .idle
     private(set) var elapsed: TimeInterval = 0
     private(set) var level: Float = 0
+    /// Loudest chunk of the take, in `MicCapture.level` units. Diagnostics: it
+    /// separates "the background mic gave us silence" (peak ~0) from "we heard
+    /// speech but the energy gate rejected it" (peak well above 0.12).
+    @ObservationIgnored private(set) var peakLevel: Float = 0
     private(set) var partialText: String = ""
     private(set) var lastResult: RecordingResult?
     var onResult: ((RecordingResult) -> Void)?
@@ -89,15 +93,18 @@ final class RecorderModel {
 
     func start() {
         guard phase == .idle || phase.isFailure else { return }
+        AurinkBridge.diag("rec.start")
         phase = .preparing
         elapsed = 0
         level = 0
+        peakLevel = 0
         partialText = ""
         Task { @MainActor in
             let granted = await Self.requestMicPermission()
             // cancel() may have run while the prompt was up.
             guard phase == .preparing else { return }
             guard granted else {
+                AurinkBridge.diag("rec.start", "mic permission denied")
                 phase = .failed("需要麥克風權限。請到「設定」開啟 Aurink 的麥克風。")
                 return
             }
@@ -112,7 +119,11 @@ final class RecorderModel {
     /// Same, with a log note: "" is the user pressing stop, anything else is
     /// the app deciding (silence, ceiling).
     func stop(reason: String) {
-        guard phase == .recording else { return }
+        guard phase == .recording else {
+            AurinkBridge.diag("rec.stop", "ignored, not recording (reason=\(reason))")
+            return
+        }
+        AurinkBridge.diag("rec.stop", "reason=\(reason.isEmpty ? "user" : reason) frames=\(mic?.capturedFrames ?? -1) peak=\(String(format: "%.2f", peakLevel)) elapsed=\(String(format: "%.1f", elapsed))s")
         endCapture()
         phase = .transcribing
 
@@ -120,13 +131,16 @@ final class RecorderModel {
         let duration = elapsed
         let wavURL = spoolToDisk ? spool?.url : nil
         work.async { [engine = self.engine, spool = self.spool] in
+            let decodeStart = Date()
             let raw: String
             do {
                 raw = try engine.stopAndDecode()
             } catch {
+                AurinkBridge.diag("rec.asr", "decode failed: \(error.localizedDescription)")
                 Self.log.error("decode failed: \(error.localizedDescription, privacy: .public)")
                 raw = ""
             }
+            AurinkBridge.diag("rec.asr", "decoded chars=\(raw.count) in \(Int(Date().timeIntervalSince(decodeStart) * 1000))ms")
             let candidates = engine.lastCandidates
             spool?.close()
             AudioSpool.prune()
@@ -176,6 +190,7 @@ final class RecorderModel {
                 try engine.load(models: modelsDirectory)
                 try engine.start()
             } catch {
+                AurinkBridge.diag("rec.asr", "engine start failed: \(error.localizedDescription)")
                 Self.log.error("asr engine failed to start: \(error.localizedDescription, privacy: .public)")
                 // The take continues: the audio and WAV are still real, only
                 // the transcript will be empty. Surfaced as empty rawText.
@@ -191,6 +206,7 @@ final class RecorderModel {
         do {
             try mic.start()
         } catch {
+            AurinkBridge.diag("rec.mic", "start failed: \(error.localizedDescription)")
             phase = .failed(error.localizedDescription)
             return
         }
@@ -226,9 +242,15 @@ final class RecorderModel {
         ticker?.cancel()
         let started = startedAt ?? Date()
         ticker = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 100_000_000)
                 guard let self, !Task.isCancelled else { return }
+                ticks += 1
+                if ticks % 10 == 0 {
+                    // Once a second: proof the input tap is (or is not) feeding us.
+                    AurinkBridge.diag("rec.frames", "t=\(Int(self.elapsed))s frames=\(self.mic?.capturedFrames ?? -1)")
+                }
                 // Wall clock, not an accumulator. `Task.sleep` only guarantees
                 // "at least", so adding 0.1 per wake-up made the clock fall
                 // behind the audio and the reported take length wrong with it.
@@ -248,12 +270,21 @@ final class RecorderModel {
         self.mic = nil
         mic?.onSamples = nil
         mic?.onLevel = nil
+        #if os(iOS) && !AURINK_KEYBOARD
+        // While standby is on, keep the audio session active after the take:
+        // deactivating it would let iOS suspend the app mid-transcription, and
+        // the keyboard would never receive the text.
+        mic?.stop(keepAlive: StandbyAudio.shared.isRunning)
+        StandbyAudio.shared.reassert()
+        #else
         mic?.stop()
+        #endif
         level = 0
     }
 
     private func didUpdateLevel(_ l: Float) {
         level = l
+        peakLevel = max(peakLevel, l)
         guard phase == .recording, silenceStopEnabled else { return }
         if silence.ingest(level: l) {
             stop(reason: "靜音 \(silenceTimeout) 秒自動停止")

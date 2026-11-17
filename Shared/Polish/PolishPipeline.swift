@@ -210,6 +210,15 @@ final class PolishModel {
         do {
             var result = try await engine.polish(request)
             timings.polishMs = result.elapsed * 1000
+            // Say why the model did not run: rule polish only tidies, it never
+            // rewrites, and silently showing "規則潤飾" made that look like a bug.
+            if result.usedFallback, result.caveat == nil, case .refine = mode {
+                if !settings.polishWithModel {
+                    result.caveat = "模型潤飾已關閉，只做基本整理（不會改寫句子）"
+                } else if !llamaResolved.isAvailable {
+                    result.caveat = "尚未下載潤飾模型，只做基本整理（不會改寫句子）"
+                }
+            }
             if injecting, !result.usedFallback {
                 let t1 = Date()
                 let check = KeywordPostCheck.verify(input: text, output: result.text, keywords: keywords)

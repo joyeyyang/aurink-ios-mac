@@ -34,6 +34,19 @@ final class SettingsStore {
     var keywords: String { didSet { defaults.set(keywords, forKey: "keywords") } }
     var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
 
+    /// Keep the app running (silently) after it is backgrounded so the keyboard
+    /// can dictate without switching apps. iOS only allows that while the
+    /// process is producing audio; a custom keyboard cannot use the microphone
+    /// itself, so this is the only way to get a Typeless-style in-keyboard flow.
+    var standby: Bool {
+        didSet {
+            defaults.set(standby, forKey: "standby")
+            #if os(iOS) && !AURINK_KEYBOARD
+            if standby { StandbyAudio.shared.start() } else { StandbyAudio.shared.stop() }
+            #endif
+        }
+    }
+
     init(defaults: UserDefaults = AppPaths.defaults) {
         self.defaults = defaults
         language = defaults.object(forKey: "language") == nil ? 0 : defaults.integer(forKey: "language")
@@ -50,6 +63,7 @@ final class SettingsStore {
         meetingDiarization = defaults.object(forKey: "meetingDiarization") as? Bool ?? true
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")
         keywords = defaults.string(forKey: "keywords") ?? ""
+        standby = defaults.object(forKey: "standby") == nil ? true : defaults.bool(forKey: "standby")
     }
 
     /// 0 means keep forever.

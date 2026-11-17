@@ -26,9 +26,11 @@ Fonts are system fonts (serif design for the 聽 glyph and headings, monospaced 
 
 ## Run
 
+0. Fetch the native SDKs: `./scripts/fetch-whisper.sh` (ASR) and `./scripts/fetch-llama.sh` (GGUF polish runtime, builds llama.cpp b12413 from source for iOS device / iOS simulator / macOS; takes a few minutes). Without the llama build the app compiles but every polish run is the rule fallback, which only strips fillers — it never rewrites a sentence.
 1. Open `Aurink.xcodeproj`.
 2. Pick scheme `Aurink-iOS` (iPhone 15 Pro simulator or your device) or `Aurink-macOS`.
 3. On a device, set your own Team under Signing. The bundle IDs are `com.example.aurink.*`; change them if Xcode says they are taken.
 4. Keyboard: Settings > General > Keyboard > Keyboards > Add New Keyboard > Aurink.
+5. Polish model: download a GGUF from 設定 → 模型, and keep 用模型潤飾 on.
 
 CI: `build.yml` (run it from the Actions tab) compiles both schemes on a macOS runner without signing. `icons.yml` writes the app icon PNGs from `icons/*.b64` into the asset catalogs.

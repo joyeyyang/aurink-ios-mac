@@ -20,9 +20,11 @@ struct LlamaMessage: Equatable, Sendable {
 /// Chinese draft flips the draft's language, and no pair ends in a full stop
 /// because the result is inserted at a cursor.
 enum PolishPrompts {
-    /// hushkey MAX_NEW_TOKENS. Stage-1 of their two-stage pass uses 1024; this
-    /// port runs the single-pass prompt, so 512 matches their refine budget.
-    static let maxNewTokens = 512
+    /// hushkey MAX_NEW_TOKENS was 512 for a two-stage pass. One dictation result
+    /// is a line, or a short bulleted list; 256 tokens is already ~300 Chinese
+    /// characters, and a tighter cap keeps the worst case (a model that rambles)
+    /// from turning a two-second polish into ten.
+    static let maxNewTokens = 256
 
     // MARK: - Refine system prompts (one per tone, verbatim from llm.rs)
 
