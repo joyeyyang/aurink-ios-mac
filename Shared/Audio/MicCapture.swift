@@ -65,7 +65,17 @@ final class MicCapture {
             try session.setCategory(.playAndRecord, mode: .measurement,
                                     options: [.duckOthers, .defaultToSpeaker])
         }
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        do {
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            // A session left active in a different shape (the silent standby
+            // loop, or an interruption that never reported its end) can refuse
+            // a plain activate. One explicit round normally clears it, and if it
+            // does not, the caller gets the real error instead of a fake start.
+            AurinkBridge.diag("mic", "activate failed: \(error.localizedDescription), retrying")
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        }
         AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
         #endif
 

@@ -39,7 +39,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
                 AurinkBridge.diag("drv.start", "recording")
                 return
             case .failed(let m):
-                throw DictationError(errorDescription: m)
+                throw DictationError(errorDescription: Self.actionable(m))
             default: try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
@@ -54,7 +54,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             for _ in 0..<40 {
                 switch recorder.phase {
                 case .recording: break
-                case .failed(let m): throw DictationError(errorDescription: m)
+                case .failed(let m): throw DictationError(errorDescription: Self.actionable(m))
                 default: try await Task.sleep(nanoseconds: 100_000_000); continue
                 }
                 break
@@ -84,6 +84,18 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             throw DictationError(errorDescription: "沒有收到聲音,請再說一次(若一直如此,請先開啟 Aurink App 一次)")
         }
         return text
+    }
+
+    /// The audio session errors are precise but unreadable, and one of them has
+    /// an obvious next step. Never invent a different failure, just say what the
+    /// user can do about this one.
+    private static func actionable(_ message: String) -> String {
+        // 560557684 is '!act': iOS refused to activate an input session for an
+        // app that is in the background.
+        if message.contains("560557684") {
+            return "iOS 不允許在背景開啟麥克風。請先切到 Aurink App 一次,再回來按麥克風"
+        }
+        return message
     }
 
     func cancelDictation() {

@@ -63,26 +63,6 @@ final class RecorderModel {
     @ObservationIgnored private var silence = SilenceMonitor()
     @ObservationIgnored private var startedAt: Date?
 
-    /// A microphone opened while the app is in the foreground and kept open.
-    ///
-    /// Measured on device: a take started from the keyboard (so with the app in
-    /// the background) gets audio buffers full of zeros - 35k frames, peak 0.00 -
-    /// and afterwards the audio session cannot even be re-activated
-    /// (`!act`, OSStatus 560557684). iOS delivers real input only to a session
-    /// that was activated while the app was foreground, so the input is opened at
-    /// launch and the take only starts *collecting*.
-    @ObservationIgnored private var warmMic: MicCapture?
-    @ObservationIgnored private let gate = SampleGate()
-    /// Where the warm microphone's samples go. Replaced at the start of every
-    /// take, snapshotted on the audio thread.
-    @ObservationIgnored private let sink = TakeSink()
-    @ObservationIgnored private var warmStarting = false
-    /// A take is still using the warm input, so closing it has to wait.
-    @ObservationIgnored private var pendingWarmStop = false
-    /// `capturedFrames` when this take started; the warm input's counter is
-    /// cumulative since launch.
-    @ObservationIgnored private var framesAtTakeStart = 0
-
     init(engine: (any ASREngine)? = nil, modelsDirectory: URL? = nil) {
         let choice = ASREngineChoice.current
         self.injectedEngine = engine
@@ -143,7 +123,7 @@ final class RecorderModel {
             AurinkBridge.diag("rec.stop", "ignored, not recording (reason=\(reason))")
             return
         }
-        AurinkBridge.diag("rec.stop", "reason=\(reason.isEmpty ? "user" : reason) frames=\(takeFrames) peak=\(String(format: "%.2f", peakLevel)) elapsed=\(String(format: "%.1f", elapsed))s")
+        AurinkBridge.diag("rec.stop", "reason=\(reason.isEmpty ? "user" : reason) frames=\(mic?.capturedFrames ?? -1) peak=\(String(format: "%.2f", peakLevel)) elapsed=\(String(format: "%.1f", elapsed))s")
         endCapture()
         phase = .transcribing
 
@@ -173,10 +153,6 @@ final class RecorderModel {
                 self.lastResult = result
                 self.partialText = ""
                 self.phase = .idle
-                if self.pendingWarmStop {
-                    self.pendingWarmStop = false
-                    self.closeWarmMic()
-                }
                 if !reason.isEmpty {
                     Self.log.notice("recording ended by app: \(reason, privacy: .public)")
                 }
@@ -206,109 +182,6 @@ final class RecorderModel {
     /// said while the model was still loading - on a cold first take, around a
     /// second of the user's speech, silently. The cost is that 準備中 now lasts as
     /// long as the model load; nothing is lost instead.
-    // MARK: warm microphone
-
-    /// Opens the microphone now (app in the foreground) and keeps it open, so a
-    /// later take started from the keyboard still receives real audio. Costs an
-    /// always-on microphone: the status bar indicator stays visible.
-    func startWarmCapture() {
-        guard warmMic == nil, !warmStarting else { return }
-        // Not in the middle of a take that is using the per-take input.
-        guard phase == .idle || phase.isFailure else { return }
-        warmStarting = true
-        Task { @MainActor in
-            let granted = await Self.requestMicPermission()
-            self.warmStarting = false
-            guard granted else {
-                AurinkBridge.diag("warm", "mic permission denied")
-                return
-            }
-            guard self.warmMic == nil else { return }
-            self.openWarmMic()
-        }
-    }
-
-    private func openWarmMic() {
-        guard warmMic == nil else { return }
-        let mic = MicCapture()
-        let engine = engineForNewTake()
-        let dir = modelsDirectory
-        let work = self.work
-        // Load the recogniser while the microphone opens, so the first
-        // keyboard take is not also waiting for a cold model.
-        work.async {
-            do {
-                try engine.load(models: dir)
-                try engine.start()
-            } catch {
-                AurinkBridge.diag("warm", "engine: \(error.localizedDescription)")
-            }
-        }
-        let gate = self.gate
-        let sink = self.sink
-        mic.onLevel = { [weak self] l in
-            // Only while a take is collecting: otherwise the record screen's
-            // meter would move whenever the app happens to be listening.
-            guard gate.isOpen else { return }
-            Task { @MainActor [weak self] in self?.didUpdateLevel(l) }
-        }
-        // The gate and the sink are read on the audio thread, so they are plain
-        // objects with locks rather than main-actor state. The sink snapshot
-        // pins the engine and spool of *this* take, so a buffer that arrives
-        // just as a take ends can never land in the next take's file.
-        mic.onSamples = { samples in
-            guard gate.isOpen, let job = sink.snapshot() else { return }
-            work.async {
-                job.engine.submit(samples)
-                job.spool?.append(samples)
-                let partial = job.engine.peekPartial()
-                if !partial.isEmpty {
-                    Task { @MainActor [weak self] in self?.partialText = partial }
-                }
-            }
-        }
-        do {
-            try mic.start(keepAlive: true)
-        } catch {
-            AurinkBridge.diag("warm", "mic: \(error.localizedDescription)")
-            return
-        }
-        warmMic = mic
-        AurinkBridge.diag("warm", "microphone open")
-    }
-
-    func stopWarmCapture() {
-        guard warmMic != nil else { return }
-        guard phase == .idle || phase.isFailure else {
-            // A take is using this input; close it when the take finishes
-            // instead of cutting the user off mid-sentence.
-            pendingWarmStop = true
-            return
-        }
-        closeWarmMic()
-    }
-
-    private func closeWarmMic() {
-        guard let mic = warmMic else { return }
-        gate.set(false)
-        sink.set(engine: nil, spool: nil)
-        mic.onSamples = nil
-        mic.onLevel = nil
-        mic.stop()
-        warmMic = nil
-        AurinkBridge.diag("warm", "microphone closed")
-    }
-
-    /// The microphone in use: the warm one when it is open, else the per-take one.
-    private var activeMic: MicCapture? { warmMic ?? mic }
-
-    /// Frames captured during *this* take. The warm input's counter runs from
-    /// launch, so reporting it raw would claim 300k frames for a two second take.
-    private var takeFrames: Int {
-        guard let m = activeMic else { return -1 }
-        return max(0, m.capturedFrames - framesAtTakeStart)
-    }
-
     private func beginCapture() {
         let engine = engineForNewTake()
         let modelsDirectory = self.modelsDirectory
@@ -329,49 +202,41 @@ final class RecorderModel {
     private func startCapture(engine: any ASREngine) {
         // cancel() or a failure may have run while the model was loading.
         guard phase == .preparing else { return }
-        spool = spoolToDisk ? (try? AudioSpool()) : nil
-        let mic: MicCapture
-        if let warm = warmMic {
-            // Already running (opened in the foreground); only start collecting.
-            mic = warm
-            sink.set(engine: engine, spool: spool)
-            gate.set(true)
-        } else {
-            let fresh = MicCapture()
-            do {
-                try fresh.start()
-            } catch {
-                AurinkBridge.diag("rec.mic", "start failed: \(error.localizedDescription)")
-                phase = .failed(error.localizedDescription)
-                return
-            }
-            self.mic = fresh
-            mic = fresh
+        // The microphone is opened here and closed when the take ends: it is
+        // never held open between takes, so the status bar indicator only shows
+        // while something is actually being recorded.
+        let mic = MicCapture()
+        do {
+            try mic.start()
+        } catch {
+            AurinkBridge.diag("rec.mic", "start failed: \(error.localizedDescription)")
+            phase = .failed(error.localizedDescription)
+            return
         }
+        self.mic = mic
         startedAt = Date()
         elapsed = 0
-        framesAtTakeStart = mic.capturedFrames
         silence.reset()
         silence.timeout = silenceTimeout
         silence.minSpeech = minSpeech
+        if spoolToDisk {
+            spool = try? AudioSpool()
+        }
 
-        if warmMic == nil {
-            // Capture the worker, engine and spool as locals so the audio-thread
-            // closures never touch MainActor state off the main actor. With the
-            // warm microphone these were installed once, at warm start.
-            let work = self.work
-            let spool = self.spool
-            mic.onLevel = { [weak self] l in
-                Task { @MainActor [weak self] in self?.didUpdateLevel(l) }
-            }
-            mic.onSamples = { samples in
-                work.async {
-                    engine.submit(samples)
-                    spool?.append(samples)
-                    let partial = engine.peekPartial()
-                    if !partial.isEmpty {
-                        Task { @MainActor [weak self] in self?.partialText = partial }
-                    }
+        // Capture the worker, engine and spool as locals so the audio-thread
+        // closures never touch MainActor state off the main actor.
+        let work = self.work
+        let spool = self.spool
+        mic.onLevel = { [weak self] l in
+            Task { @MainActor [weak self] in self?.didUpdateLevel(l) }
+        }
+        mic.onSamples = { samples in
+            work.async {
+                engine.submit(samples)
+                spool?.append(samples)
+                let partial = engine.peekPartial()
+                if !partial.isEmpty {
+                    Task { @MainActor [weak self] in self?.partialText = partial }
                 }
             }
         }
@@ -387,7 +252,7 @@ final class RecorderModel {
                 ticks += 1
                 if ticks % 10 == 0 {
                     // Once a second: proof the input tap is (or is not) feeding us.
-                    AurinkBridge.diag("rec.frames", "t=\(Int(self.elapsed))s frames=\(self.takeFrames)")
+                    AurinkBridge.diag("rec.frames", "t=\(Int(self.elapsed))s frames=\(self.mic?.capturedFrames ?? -1)")
                 }
                 // Wall clock, not an accumulator. `Task.sleep` only guarantees
                 // "at least", so adding 0.1 per wake-up made the clock fall
@@ -404,14 +269,6 @@ final class RecorderModel {
     private func endCapture() {
         ticker?.cancel()
         ticker = nil
-        if warmMic != nil {
-            // Keep the input open: closing it here is what made the next take
-            // fail with '!act', because it can only be re-opened in the foreground.
-            gate.set(false)
-            sink.set(engine: nil, spool: nil)
-            level = 0
-            return
-        }
         let mic = self.mic
         self.mic = nil
         mic?.onSamples = nil
@@ -454,45 +311,3 @@ private extension RecorderPhase {
 }
 
 extension RecorderModel: RecordingControlling {}
-
-/// On/off switch for the audio thread: whether the warm microphone's samples
-/// belong to a take right now. A lock rather than main-actor isolation because
-/// the tap runs on a real-time thread and must not hop.
-final class SampleGate: @unchecked Sendable {
-    private let lock = NSLock()
-    private var open = false
-
-    var isOpen: Bool {
-        lock.lock(); defer { lock.unlock() }
-        return open
-    }
-
-    func set(_ value: Bool) {
-        lock.lock(); open = value; lock.unlock()
-    }
-}
-
-/// Which engine and spool the samples arriving from the warm microphone belong
-/// to. Read on the audio thread, so a lock rather than main-actor state; a
-/// snapshot is taken per buffer so a take that ends mid-buffer can never write
-/// into the next take's spool.
-final class TakeSink: @unchecked Sendable {
-    struct Job {
-        let engine: any ASREngine
-        let spool: AudioSpool?
-    }
-
-    private let lock = NSLock()
-    private var job: Job?
-
-    func set(engine: (any ASREngine)?, spool: AudioSpool?) {
-        lock.lock()
-        job = engine.map { Job(engine: $0, spool: spool) }
-        lock.unlock()
-    }
-
-    func snapshot() -> Job? {
-        lock.lock(); defer { lock.unlock() }
-        return job
-    }
-}
