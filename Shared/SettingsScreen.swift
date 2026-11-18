@@ -72,7 +72,7 @@ struct SettingsScreen: View {
                         Button(action: onKeyboardPreview) {
                             row("鍵盤預覽", "只有麥克風與錄音,不是完整鍵盤") { value("查看 →") }
                         }.buttonStyle(.plain)
-                        row("背景待命", "離開 App 後仍可在鍵盤直接錄音(背景會播放靜音以保持 App 存活,不佔用麥克風)") {
+                        row("背景待命", "離開 App 後仍可在鍵盤直接錄音。背景會保持音訊 session 待命;麥克風只在錄音當下開啟") {
                             InkSwitch(isOn: $settings.standby)
                         }
                     }

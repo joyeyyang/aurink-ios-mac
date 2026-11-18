@@ -204,7 +204,9 @@ final class RecorderModel {
         guard phase == .preparing else { return }
         // The microphone is opened here and closed when the take ends: it is
         // never held open between takes, so the status bar indicator only shows
-        // while something is actually being recorded.
+        // while something is actually being recorded. (The input-capable
+        // SESSION stays active under standby - armed, not listening - because
+        // iOS refuses a fresh input activation from the background.)
         let mic = MicCapture()
         do {
             try mic.start()

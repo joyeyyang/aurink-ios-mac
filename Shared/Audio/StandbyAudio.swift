@@ -12,12 +12,24 @@ import OSLog
 /// recognition and polish therefore all have to happen in this process — and
 /// iOS only lets a backgrounded app keep running while it is producing audio.
 ///
-/// So the app renders silence through `AVAudioPlayer`: nothing is audible, the
-/// session mixes with (never interrupts) other apps' audio, and the microphone
-/// indicator stays off because the input side is untouched. When a dictation
-/// session starts, `MicCapture` switches the category to record; this type then
-/// keeps the player rolling so transcription and polish can finish in the
-/// background.
+/// Two parts:
+///
+/// 1. Keep-alive: the app renders silence through `AVAudioPlayer`. Nothing is
+///    audible, the session mixes with (never interrupts) other apps' audio.
+///
+/// 2. An input-capable session, armed in the foreground. iOS refuses to
+///    ACTIVATE an input session for a backgrounded app ('!act' 560557684),
+///    which is why opening the mic per take bounced every keyboard take to
+///    the app. The Typeless/VivaDicta pattern instead activates
+///    `.playAndRecord` once, here, while the app is in the foreground, and
+///    keeps it active. Starting an already-active session's input from the
+///    background is allowed, so a keyboard take just starts the engine — no
+///    app switch, and no new activation for iOS to refuse.
+///
+/// The microphone itself is still opened per take (`RecorderModel` installs
+/// the input tap on start and removes it on stop), so the status-bar mic
+/// indicator appears only while something is actually recording. Between
+/// takes no audio is captured: the session is armed, not listening.
 ///
 /// Cost: the app stays resident (~the ASR model plus the polish model) instead
 /// of being suspended, so it uses more battery than an idle app. That is the
@@ -32,22 +44,24 @@ final class StandbyAudio {
     )
 
     private(set) var isRunning = false
+    /// True while the active session is `.playAndRecord`: the mic can be
+    /// opened from the background without a new activation. False when the
+    /// mic permission has not been granted yet (session falls back to
+    /// playback-only until it is).
+    private(set) var inputReady = false
     private var player: AVAudioPlayer?
 
     private init() {}
 
-    /// Starts (or resumes) the silent loop. Safe to call repeatedly.
+    /// Starts (or resumes) the silent loop and the armed session. Safe to call
+    /// repeatedly; re-evaluates the mic permission every time.
     func start() {
-        guard !isRunning else {
+        if isRunning {
             reassert()
             return
         }
         do {
-            let session = AVAudioSession.sharedInstance()
-            // .playback + mixWithOthers: keeps the process in the audio
-            // background state without stealing audio from the user's music.
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
+            try configureSession()
             if player == nil {
                 let p = try AVAudioPlayer(data: Self.silentWAV())
                 p.numberOfLoops = -1
@@ -57,11 +71,12 @@ final class StandbyAudio {
             }
             player?.play()
             isRunning = true
-            Self.log.notice("standby audio started")
-            AurinkBridge.diag("standby", "started")
+            Self.log.notice("standby audio started (inputReady=\(self.inputReady))")
+            AurinkBridge.diag("standby", "started inputReady=\(inputReady)")
             observeAppLifecycle()
         } catch {
             isRunning = false
+            inputReady = false
             Self.log.error("standby audio failed: \(error.localizedDescription, privacy: .public)")
             AurinkBridge.diag("standby", "start failed: \(error.localizedDescription)")
         }
@@ -71,25 +86,43 @@ final class StandbyAudio {
         player?.stop()
         player = nil
         isRunning = false
+        inputReady = false
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         Self.log.notice("standby audio stopped")
         AurinkBridge.diag("standby", "stopped")
     }
 
-    /// Puts the silent loop back after a recording session reconfigured the
-    /// audio session, and returns the category to playback-only so the mic
-    /// indicator goes away and other apps' audio is not left ducked.
-    /// Only call when no take is recording.
+    /// Restores the standby session after a take (or an interruption) changed
+    /// it, and makes sure the silent loop is still rolling. Only call when no
+    /// take is recording.
     func reassert() {
         guard isRunning else { return }
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
+            try configureSession()
         } catch {
             Self.log.error("standby reassert failed: \(error.localizedDescription, privacy: .public)")
             AurinkBridge.diag("standby", "reassert failed: \(error.localizedDescription)")
         }
         if player?.isPlaying != true { player?.play() }
+    }
+
+    /// The one place the standby session is configured. `.playAndRecord` when
+    /// the mic permission is granted (armed for keyboard takes, mixing with
+    /// other audio, same `.measurement` mode dictation uses so a take needs no
+    /// session change at all); plain `.playback` when it is not.
+    private func configureSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        let wantsInput = AVAudioApplication.shared.recordPermission == .granted
+        if wantsInput {
+            try session.setCategory(
+                .playAndRecord, mode: .measurement,
+                options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker]
+            )
+        } else {
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        }
+        try session.setActive(true)
+        inputReady = wantsInput
     }
 
     private func observeAppLifecycle() {
@@ -112,6 +145,7 @@ final class StandbyAudio {
                 guard let self else { return }
                 self.player = nil
                 self.isRunning = false
+                self.inputReady = false
                 self.start()
             }
         }
