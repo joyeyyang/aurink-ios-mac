@@ -11,7 +11,10 @@ final class KeyboardSession: ObservableObject {
 
     /// Injected by the view controller.
     var insert: (String) -> Void = { _ in }
-    var openURL: (URL) -> Void = { _ in }
+    /// Returns true when the URL was handed to a responder that accepts it.
+    /// Keyboard extensions may be denied, which the caller must not present as
+    /// "已開啟 App".
+    var openURL: (URL) -> Bool = { _ in false }
 
     private var sessionID = ""
     private var observer: DarwinNotifier?
@@ -90,8 +93,11 @@ final class KeyboardSession: ObservableObject {
         AurinkBridge.diag("kb.fallback", "bg-mic, opening app session=\(sessionID.prefix(8))")
         elapsed = 0
         state = .launching
-        message = "iOS 只能在 Aurink 前景錄音。已開啟 App,說完按停止,回來就會貼上文字"
-        openURL(url)
+        let opened = openURL(url)
+        message = opened
+            ? "iOS 只能在 Aurink 前景錄音。已開啟 App,說完按停止,回來就會貼上文字"
+            : "iOS 只能讓 App 在前景用麥克風。請開啟 Aurink 按麥克風,說完回來就會貼上文字"
+        if !opened { state = .failed }
         launchTimeout?.cancel()
         launchTimeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 20_000_000_000)

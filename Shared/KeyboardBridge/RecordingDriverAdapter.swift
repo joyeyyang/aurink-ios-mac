@@ -52,10 +52,12 @@ final class RecordingDriverAdapter: DictationSessionDriver {
                 AurinkBridge.diag("drv.start", "recording")
                 return
             case .failed(let m):
+                bridgeTake = false
                 throw Self.failure(m)
             default: try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
+        bridgeTake = false
         throw DictationError(errorDescription: "麥克風沒有啟動,請再按一次")
     }
 
@@ -74,6 +76,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             }
         }
         guard recorder.phase == .recording else {
+            bridgeTake = false
             recorder.cancel()
             AurinkBridge.diag("drv.stop", "not recording, cancelled")
             throw DictationError(errorDescription: "還沒開始錄音,請再說一次")
