@@ -41,6 +41,8 @@ final class KeyboardSessionHost {
     /// though the app was running.
     private let driver: DictationSessionDriver
     private var commandObserver: DarwinNotifier?
+    private var keyboardObserver: DarwinNotifier?
+    private var lastPrewarm: Date = .distantPast
     private var heartbeat: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
     private var activeSession: String = ""
@@ -55,6 +57,9 @@ final class KeyboardSessionHost {
         guard commandObserver == nil else { return }
         commandObserver = DarwinNotifier(name: AurinkBridge.Note.commandIssued) { [weak self] in
             Task { @MainActor in await self?.handlePendingCommand() }
+        }
+        keyboardObserver = DarwinNotifier(name: AurinkBridge.Note.keyboardActive) { [weak self] in
+            Task { @MainActor in self?.prewarmIfDue() }
         }
         heartbeat?.cancel()
         heartbeat = Task { [weak self] in
@@ -84,6 +89,20 @@ final class KeyboardSessionHost {
         heartbeat?.cancel(); heartbeat = nil
         refresh?.cancel(); refresh = nil
         commandObserver = nil
+        keyboardObserver = nil
+    }
+
+    /// The keyboard just appeared. A live app is about to be asked to record,
+    /// so warm the ASR engine now and the first tap skips the multi-second
+    /// model load in 準備中. Throttled: the keyboard posts on every appearance
+    /// and even a warm load maps the whole model.
+    private func prewarmIfDue() {
+        #if !AURINK_KEYBOARD
+        guard Date().timeIntervalSince(lastPrewarm) > 300 else { return }
+        lastPrewarm = Date()
+        AurinkBridge.diag("app.prewarm", "keyboard shown")
+        ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
+        #endif
     }
 
     /// Handle `aurink://dictate?session=...` opened by the keyboard when the app was not alive.

@@ -62,8 +62,11 @@ final class MicCapture {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         } else {
+            // .mixWithOthers, not .duckOthers: dictation must not kill the
+            // user's music (the Typeless behavior). .measurement stays: it is
+            // the raw signal whisper was tuned on.
             try session.setCategory(.playAndRecord, mode: .measurement,
-                                    options: [.duckOthers, .defaultToSpeaker])
+                                    options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         }
         do {
             try session.setActive(true, options: .notifyOthersOnDeactivation)
