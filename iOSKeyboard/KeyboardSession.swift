@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import UserNotifications
 
 /// Keyboard side of the bridge. Owns the state machine behind the mic button and inserts the result.
 @MainActor
@@ -11,9 +12,8 @@ final class KeyboardSession: ObservableObject {
 
     /// Injected by the view controller.
     var insert: (String) -> Void = { _ in }
-    /// Returns true when the URL was handed to a responder that accepts it.
-    /// Keyboard extensions may be denied, which the caller must not present as
-    /// "已開啟 App".
+    /// Best-effort only: iOS 26 accepts the responder `openURL:` call and does
+    /// nothing, so the flow never depends on it.
     var openURL: (URL) -> Bool = { _ in false }
 
     private var sessionID = ""
@@ -61,55 +61,82 @@ final class KeyboardSession: ObservableObject {
         message = nil
         elapsed = 0
         state = .launching
-        if AurinkBridge.appIsAlive() {
-            AurinkBridge.diag("kb.start", "app alive, command sent")
+        if AurinkBridge.appIsForeground() {
+            // Aurink is the app on screen, so the mic is legal here: drive it
+            // directly and let the snapshot report progress.
+            AurinkBridge.diag("kb.start", "app foreground, command sent")
             AurinkBridge.send(.start, sessionID: sessionID)
-        } else if let url = AurinkBridge.dictationURL(sessionID: sessionID) {
-            AurinkBridge.diag("kb.start", "app NOT alive, opening URL")
-            // The app is either force-quit or standby is off. Opening it is a
-            // one-time recovery: once it has run with standby on, every later
-            // session records in the background and nothing switches apps.
-            message = "正在開啟 Aurink。之後只要背景待命開著,就能在鍵盤直接錄音"
-            openURL(url)
+        } else {
+            // Any other app: iOS refuses the mic to a background app and refuses
+            // to let a keyboard launch one. Leave the request and say what to do.
+            AurinkBridge.diag("kb.start", "app not foreground, handoff alive=\(AurinkBridge.appIsAlive())")
+            AurinkBridge.writeHandoff(sessionID: sessionID)
+            if let url = AurinkBridge.dictationURL(sessionID: sessionID) { _ = openURL(url) }
+            requestHandoffNotification(sessionID: sessionID)
+            message = "請開啟 Aurink，它會自己開始錄音；說完回來就會貼上文字"
         }
         launchTimeout?.cancel()
         launchTimeout = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 12_000_000_000)
             guard let self, !Task.isCancelled, self.state == .launching else { return }
             self.state = .failed
-            self.message = "Aurink 沒有回應。請先開啟 App 一次,並在設定開啟「背景待命」"
+            self.message = "Aurink 沒有回應。請開啟 App 一次，之後在鍵盤按麥克風就會自動交接"
         }
     }
 
-    /// iOS refused the microphone because the app was in the background. Re-issue
-    /// the take as an app-launched session instead of failing: the app records in
-    /// the foreground, the text comes back to this keyboard when the user returns.
-    private func fallBackToAppRecording() {
-        guard let url = AurinkBridge.dictationURL(sessionID: UUID().uuidString) else {
-            state = .failed; message = "無法開啟 Aurink,請手動開啟 App 後再試"
-            return
-        }
-        sessionID = AurinkBridge.sessionID(from: url) ?? ""
-        AurinkBridge.diag("kb.fallback", "bg-mic, opening app session=\(sessionID.prefix(8))")
+    /// iOS refused the microphone because the app was in the background. iOS
+    /// gives a keyboard neither the mic nor the right to open its app, so leave a
+    /// request the app picks up when the user brings it forward, and say exactly
+    /// what to do. No pretending that the app was opened.
+    private func handOffToApp() {
+        let id = UUID().uuidString
+        sessionID = id
+        AurinkBridge.writeHandoff(sessionID: id)
+        AurinkBridge.diag("kb.handoff", "session=\(id.prefix(8))")
         elapsed = 0
         state = .launching
-        let opened = openURL(url)
-        message = opened
-            ? "iOS 只能在 Aurink 前景錄音。已開啟 App,說完按停止,回來就會貼上文字"
-            : "iOS 只能讓 App 在前景用麥克風。請開啟 Aurink 按麥克風,說完回來就會貼上文字"
-        if !opened { state = .failed }
+        message = "已把錄音交給 Aurink：切到 Aurink 會自動開始，說完回來就會貼上文字"
+        // Harmless on builds that ignore it; never load-bearing.
+        if let url = AurinkBridge.dictationURL(sessionID: id) { _ = openURL(url) }
+        requestHandoffNotification(sessionID: id)
         launchTimeout?.cancel()
         launchTimeout = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            try? await Task.sleep(nanoseconds: 90_000_000_000)
             guard let self, !Task.isCancelled, self.state == .launching else { return }
             self.state = .failed
-            self.message = "Aurink 沒有開始錄音。請開啟 App 後,按麥克風再試一次"
+            self.message = "還沒開始錄音。請開啟 Aurink，它會自己開始"
+        }
+    }
+
+    /// A local notification is the one tap that brings the app forward from any
+    /// app. It only appears when the user granted notifications to Aurink; the
+    /// manual instruction above covers the rest.
+    private func requestHandoffNotification(sessionID id: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized
+                    || settings.authorizationStatus == .provisional else { return }
+            let content = UNMutableNotificationContent()
+            content.title = "Aurink 聽筆"
+            content.body = "點一下開始錄音"
+            content.userInfo = ["session": id]
+            content.sound = nil
+            let request = UNNotificationRequest(
+                identifier: "aurink.handoff.\(id)", content: content, trigger: nil)
+            center.add(request) { error in
+                AurinkBridge.diag("kb.notify", error == nil ? "scheduled" : "failed \(error!.localizedDescription)")
+            }
         }
     }
 
     /// Re-read the shared snapshot and react.
     func refresh() {
         let snap = AurinkBridge.readSnapshot()
+        // The extension may have been unloaded while Aurink recorded. Adopt the
+        // take that is running so the second tap stops it instead of being lost.
+        if sessionID.isEmpty, snap.state == .recording || snap.state == .processing {
+            sessionID = snap.sessionID
+        }
         guard snap.sessionID == sessionID || sessionID.isEmpty else { return }
         if AurinkBridge.isStale(snap) {
             if state != .idle { state = .failed; message = "Aurink 已停止,請重試" }
@@ -133,11 +160,10 @@ final class KeyboardSession: ObservableObject {
         case .failed:
             AurinkBridge.diag("kb.snap", "failed: \(snap.errorMessage ?? "-") code=\(snap.errorCode ?? "-")")
             stopClock()
-            if snap.errorCode == "bg-mic" {
-                // iOS only opens the microphone for a foreground app. Rather than
-                // fail the take, hand it to the app: open it with this session and
-                // let it record, then insert the text when the user comes back.
-                fallBackToAppRecording()
+            // Only a tap can start a handoff. Reacting to every failed snapshot
+            // made each keyboard reload re-open the app: an endless loop.
+            if snap.errorCode == "bg-mic", state == .launching {
+                handOffToApp()
                 return
             }
             state = .failed; message = snap.errorMessage ?? "出了點問題"

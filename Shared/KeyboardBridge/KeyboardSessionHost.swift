@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// A dictation failure the bridge can classify. `code` is the part the keyboard
 /// acts on (e.g. fall back to recording inside the app); `errorDescription` is
@@ -44,6 +47,7 @@ final class KeyboardSessionHost {
     private var heartbeat: Task<Void, Never>?
     private var refresh: Task<Void, Never>?
     private var activeSession: String = ""
+    private var beginning = false
     private var lastHandled: Date = .distantPast
 
     init(driver: DictationSessionDriver) {
@@ -70,7 +74,7 @@ final class KeyboardSessionHost {
             self.activeSession = ""
             self.refresh?.cancel()
             AurinkBridge.diag("app.rec", "ended itself, chars=\(text.count)")
-            AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: id, text: text))
+            self.publish(text, sessionID: id)
         }
         AurinkBridge.diag("app.activate", "host ready build=diag3")
         // Clean up any session left over from a previous run of the app.
@@ -90,6 +94,18 @@ final class KeyboardSessionHost {
     func handle(url: URL) {
         guard let id = AurinkBridge.sessionID(from: url) else { return }
         Task { await begin(sessionID: id) }
+    }
+
+    /// The keyboard cannot open this app, so it leaves the request in the App
+    /// Group and the user brings the app forward. Start that take here; there is
+    /// no URL to react to in that path. Returns true when a request was found.
+    @discardableResult
+    func beginPendingHandoff() -> Bool {
+        guard activeSession.isEmpty, !beginning, let handoff = AurinkBridge.readHandoff() else { return false }
+        AurinkBridge.clearHandoff()
+        AurinkBridge.diag("app.handoff", "session=\(handoff.sessionID.prefix(8))")
+        Task { await begin(sessionID: handoff.sessionID) }
+        return true
     }
 
     private func handlePendingCommand() async {
@@ -122,10 +138,16 @@ final class KeyboardSessionHost {
     }
 
     private func begin(sessionID: String) async {
+        guard !beginning else { return }
         guard activeSession.isEmpty || activeSession == sessionID else {
             AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
             return
         }
+        // `/dictate` URL, the scene-phase handoff and a stale command can all name
+        // the same session within a second. Starting the recorder twice would
+        // leave two takes running on one microphone.
+        beginning = true
+        defer { beginning = false }
         activeSession = sessionID
         let started = Date()
         AurinkBridge.writeSnapshot(.init(state: .launching, sessionID: sessionID, startedAt: started))
@@ -153,11 +175,23 @@ final class KeyboardSessionHost {
             let text = try await driver.stopDictation()
             AurinkBridge.diag("app.rec", "finished chars=\(text.count)")
             activeSession = ""
-            AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: sessionID, text: text))
+            publish(text, sessionID: sessionID)
         } catch {
             AurinkBridge.diag("app.rec", "stop failed: \(error.localizedDescription)")
             fail(sessionID: sessionID, message: "辨識失敗:\(error.localizedDescription)")
         }
+    }
+
+    /// Publish a finished take for the keyboard, and put the same text on the
+    /// clipboard. The user may never return to the keyboard (or the extension
+    /// may have been unloaded), and a paste is the one path that always works.
+    private func publish(_ text: String, sessionID: String) {
+        AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: sessionID, text: text))
+        #if os(iOS)
+        guard !text.isEmpty else { return }
+        UIPasteboard.general.string = text
+        AurinkBridge.diag("app.clip", "copied chars=\(text.count)")
+        #endif
     }
 
     private func cancel(sessionID: String) {

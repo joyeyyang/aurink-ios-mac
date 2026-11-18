@@ -20,6 +20,7 @@ struct RootView: View {
     @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
     @State private var keyboardHost: KeyboardSessionHost?
     @State private var pendingDictationURL: URL?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showResult = false
     @State private var showKeyboard = false
 
@@ -84,12 +85,24 @@ struct RootView: View {
                 }))
             host.activate()
             keyboardHost = host
+            // Diagnostic probe: `-aurinkFakeHandoff YES` leaves a handoff the way
+            // the keyboard does, so the pickup path can be checked on the phone
+            // without tapping a keyboard extension.
+            if UserDefaults.standard.bool(forKey: "aurinkFakeHandoff") {
+                AurinkBridge.writeHandoff(sessionID: UUID().uuidString)
+                AurinkBridge.diag("probe.handoff", "seeded")
+            }
             // A cold launch started by the keyboard's `aurink://dictate` may
             // deliver `.onOpenURL` before this task has a host to hand it to.
             if let url = pendingDictationURL {
                 pendingDictationURL = nil
                 host.handle(url: url)
+            } else if host.beginPendingHandoff() {
+                // Cold launch after the keyboard left a request behind: show the
+                // recording screen so it is obvious the mic now belongs to us.
+                tab = .record
             }
+            AurinkBridge.setAppForeground(scenePhase == .active)
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
             // Diagnostic probe: `-aurinkPolishProbe <text>` runs one real polish
@@ -133,6 +146,14 @@ struct RootView: View {
             if args.bool(forKey: "aurinkOnboarding") || (!SettingsStore.shared.onboardingDone && !args.bool(forKey: "aurinkSkipOnboarding")) {
                 showOnboarding = true
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Tell the keyboard whether our app is the one on screen: if it is
+            // not, the mic may not be opened at all, so the key hands off first.
+            AurinkBridge.setAppForeground(phase == .active)
+            // The keyboard cannot open this app; it leaves a request and the
+            // user brings us forward. This is where that take starts.
+            if phase == .active, keyboardHost?.beginPendingHandoff() == true { tab = .record }
         }
         .onOpenURL { url in
             if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
