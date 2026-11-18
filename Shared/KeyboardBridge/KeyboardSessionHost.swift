@@ -1,5 +1,18 @@
 import Foundation
 
+/// A dictation failure the bridge can classify. `code` is the part the keyboard
+/// acts on (e.g. fall back to recording inside the app); `errorDescription` is
+/// the part the user reads.
+struct DictationError: LocalizedError {
+    let errorDescription: String?
+    var code: String? = nil
+
+    init(errorDescription: String?, code: String? = nil) {
+        self.errorDescription = errorDescription
+        self.code = code
+    }
+}
+
 /// What the app must provide so the keyboard can drive dictation.
 /// Slice A (audio + ASR) / slice B (polish) implement this and hand it to `KeyboardSessionHost`.
 /// Slice C does not touch RecorderModel.
@@ -11,6 +24,10 @@ protocol DictationSessionDriver: AnyObject {
     func stopDictation() async throws -> String
     /// Abort without producing text.
     func cancelDictation()
+    /// Fires when a take started for the keyboard ended on its own (trailing
+    /// silence, duration ceiling) - there is no `.stop` command to answer, so
+    /// the host publishes the text before the keyboard ever asks.
+    var onTakeEnded: ((String) -> Void)? { get set }
 }
 
 /// App side of the keyboard bridge. Listens for keyboard commands over Darwin notifications,
@@ -46,6 +63,14 @@ final class KeyboardSessionHost {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 _ = self
             }
+        }
+        driver.onTakeEnded = { [weak self] text in
+            guard let self, !self.activeSession.isEmpty else { return }
+            let id = self.activeSession
+            self.activeSession = ""
+            self.refresh?.cancel()
+            AurinkBridge.diag("app.rec", "ended itself, chars=\(text.count)")
+            AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: id, text: text))
         }
         AurinkBridge.diag("app.activate", "host ready build=diag3")
         // Clean up any session left over from a previous run of the app.
@@ -85,6 +110,17 @@ final class KeyboardSessionHost {
         }
     }
 
+    /// True while a take started by the keyboard is in flight. The app's own
+    /// stop button has to end that take through the bridge, or the text would
+    /// never reach the keyboard waiting for it.
+    var isDrivingSession: Bool { !activeSession.isEmpty }
+
+    func finishActiveSession() {
+        guard !activeSession.isEmpty else { return }
+        let id = activeSession
+        Task { await finish(sessionID: id) }
+    }
+
     private func begin(sessionID: String) async {
         guard activeSession.isEmpty || activeSession == sessionID else {
             AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
@@ -100,8 +136,9 @@ final class KeyboardSessionHost {
             AurinkBridge.writeSnapshot(.init(state: .recording, sessionID: sessionID, startedAt: started))
             keepFresh(sessionID: sessionID, started: started)
         } catch {
-            AurinkBridge.diag("app.rec", "start failed: \(error.localizedDescription)")
-            fail(sessionID: sessionID, message: "無法開始錄音:\(error.localizedDescription)")
+            let code = (error as? DictationError)?.code
+            AurinkBridge.diag("app.rec", "start failed: \(error.localizedDescription) code=\(code ?? "-")")
+            fail(sessionID: sessionID, message: "無法開始錄音:\(error.localizedDescription)", code: code)
         }
     }
 
@@ -131,11 +168,11 @@ final class KeyboardSessionHost {
         AurinkBridge.writeSnapshot(.init(state: .idle, sessionID: sessionID))
     }
 
-    private func fail(sessionID: String, message: String) {
+    private func fail(sessionID: String, message: String, code: String? = nil) {
         AurinkBridge.diag("app.fail", message)
         refresh?.cancel()
         activeSession = ""
-        AurinkBridge.writeSnapshot(.init(state: .failed, sessionID: sessionID, errorMessage: message))
+        AurinkBridge.writeSnapshot(.init(state: .failed, sessionID: sessionID, errorMessage: message, errorCode: code))
     }
 
     /// Re-stamp the recording snapshot so the keyboard can tell a live session from a dead one.

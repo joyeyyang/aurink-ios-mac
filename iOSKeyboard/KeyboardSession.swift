@@ -78,6 +78,29 @@ final class KeyboardSession: ObservableObject {
         }
     }
 
+    /// iOS refused the microphone because the app was in the background. Re-issue
+    /// the take as an app-launched session instead of failing: the app records in
+    /// the foreground, the text comes back to this keyboard when the user returns.
+    private func fallBackToAppRecording() {
+        guard let url = AurinkBridge.dictationURL(sessionID: UUID().uuidString) else {
+            state = .failed; message = "無法開啟 Aurink,請手動開啟 App 後再試"
+            return
+        }
+        sessionID = AurinkBridge.sessionID(from: url) ?? ""
+        AurinkBridge.diag("kb.fallback", "bg-mic, opening app session=\(sessionID.prefix(8))")
+        elapsed = 0
+        state = .launching
+        message = "iOS 只能在 Aurink 前景錄音。已開啟 App,說完按停止,回來就會貼上文字"
+        openURL(url)
+        launchTimeout?.cancel()
+        launchTimeout = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard let self, !Task.isCancelled, self.state == .launching else { return }
+            self.state = .failed
+            self.message = "Aurink 沒有開始錄音。請開啟 App 後,按麥克風再試一次"
+        }
+    }
+
     /// Re-read the shared snapshot and react.
     func refresh() {
         let snap = AurinkBridge.readSnapshot()
@@ -102,8 +125,16 @@ final class KeyboardSession: ObservableObject {
             }
             state = .idle; message = nil
         case .failed:
-            AurinkBridge.diag("kb.snap", "failed: \(snap.errorMessage ?? "-")")
-            stopClock(); state = .failed; message = snap.errorMessage ?? "出了點問題"
+            AurinkBridge.diag("kb.snap", "failed: \(snap.errorMessage ?? "-") code=\(snap.errorCode ?? "-")")
+            stopClock()
+            if snap.errorCode == "bg-mic" {
+                // iOS only opens the microphone for a foreground app. Rather than
+                // fail the take, hand it to the app: open it with this session and
+                // let it record, then insert the text when the user comes back.
+                fallBackToAppRecording()
+                return
+            }
+            state = .failed; message = snap.errorMessage ?? "出了點問題"
         case .idle:
             if state == .recording || state == .processing { stopClock(); state = .idle }
         case .launching:

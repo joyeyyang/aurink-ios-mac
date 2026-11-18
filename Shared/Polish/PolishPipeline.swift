@@ -216,7 +216,13 @@ final class PolishModel {
                 if !settings.polishWithModel {
                     result.caveat = "模型潤飾已關閉，只做基本整理（不會改寫句子）"
                 } else if !llamaResolved.isAvailable {
-                    result.caveat = "尚未下載潤飾模型，只做基本整理（不會改寫句子）"
+                    // Two very different causes: the engine was never linked into
+                    // this build (AURINK_LLAMA off) or the GGUF file is missing.
+                    // Telling a user with a downloaded model to download it looks
+                    // like a bug, so name the real one.
+                    result.caveat = llamaResolved.bridge == nil
+                        ? "這個版本沒有連結潤飾引擎，只做基本整理（不會改寫句子）"
+                        : "尚未下載潤飾模型，只做基本整理（不會改寫句子）"
                 }
             }
             if injecting, !result.usedFallback {

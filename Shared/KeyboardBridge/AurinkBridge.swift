@@ -25,6 +25,9 @@ enum AurinkBridge {
         var sessionID: String = ""
         var text: String? = nil
         var errorMessage: String? = nil
+        /// Machine-readable counterpart of `errorMessage`. "bg-mic" means iOS
+        /// refused to open the microphone because the app is in the background.
+        var errorCode: String? = nil
         var updatedAt: Date = .distantPast
         var startedAt: Date? = nil
         /// Set by the keyboard once the text was inserted, so it is never inserted twice.

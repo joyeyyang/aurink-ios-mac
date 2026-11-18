@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(AppKit)
+import AppKit
+#endif
 
 enum MacTab: CaseIterable {
     case record, result, history, meeting, settings
@@ -95,6 +98,34 @@ enum MacBootstrap {
                 "這是完成後的文字,會留在懸浮視窗上,並告訴你文字去了哪裡。",
                 note: "已複製 · 需在系統設定 > 隱私權與安全性 > 輔助使用開啟 Aurink"
             )
+        }
+        // Launch-argument probe: `-aurinkPolishProbe <text>` runs one real polish
+        // pass and prints what happened, so a build can be checked without
+        // speaking into the microphone. Exits when done.
+        if let probe = UserDefaults.standard.string(forKey: "aurinkPolishProbe") {
+            Task { @MainActor in
+                let pipeline = AurinkPipeline.shared.polish
+                // `-aurinkPolishProbeTwice YES` runs a second pass in the same
+                // process, which is how a real second take behaves (model already
+                // loaded, Metal kernels already compiled).
+                let passes = UserDefaults.standard.bool(forKey: "aurinkPolishProbeTwice") ? 2 : 1
+                var lines: [String] = []
+                for pass in 1...passes {
+                    await pipeline.polish(raw: probe)
+                    let result = pipeline.result
+                    lines.append("""
+                    #pass \(pass)
+                    phase=\(String(describing: pipeline.phase))
+                    usedFallback=\(result.map { String($0.usedFallback) } ?? "nil")
+                    engine=\(result?.engineName ?? "nil")
+                    caveat=\(result?.caveat ?? "nil")
+                    text=\(result?.text ?? "")
+                    timings=\(pipeline.timings.summary)
+                    """)
+                }
+                print("AURINK_POLISH_PROBE_BEGIN\n\(lines.joined(separator: "\n"))\nAURINK_POLISH_PROBE_END")
+                NSApplication.shared.terminate(nil)
+            }
         }
     }
 }

@@ -8,10 +8,10 @@ final class RecordingDriverAdapter: DictationSessionDriver {
     private let polish: (String) async -> String
     private var waiter: CheckedContinuation<String, Error>?
     private var previousOnResult: ((RecordingResult) -> Void)?
-
-    struct DictationError: LocalizedError {
-        let errorDescription: String?
-    }
+    /// True between `startDictation` and its stop/cancel: a result arriving with
+    /// no waiter then means the take ended by itself.
+    private var bridgeTake = false
+    var onTakeEnded: ((String) -> Void)?
 
     init(recorder: RecordingControlling, polish: @escaping (String) async -> String = { $0 }) {
         self.recorder = recorder
@@ -23,11 +23,24 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         recorder.onResult = { [weak self] result in
             guard let self else { return }
             self.previousOnResult?(result)   // keep slice B/E's normal pipeline running
-            guard let cont = self.waiter else { return }
-            self.waiter = nil
-            let text = result.rawText
-            Task { @MainActor in cont.resume(returning: await self.polish(text)) }
+            let raw = result.rawText
+            if let cont = self.waiter {
+                self.waiter = nil
+                self.bridgeTake = false
+                Task { @MainActor in cont.resume(returning: await self.polish(raw)) }
+                return
+            }
+            // No stop was requested: the take ended on its own (trailing
+            // silence). Publish it instead of leaving the keyboard waiting on a
+            // session that is already over.
+            guard self.bridgeTake else { return }
+            self.bridgeTake = false
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.onTakeEnded?(await self.polish(raw))
+            }
         }
+        bridgeTake = true
         recorder.start()
         AurinkBridge.diag("drv.start", "requested")
         // Wait for .preparing to resolve into .recording or .failed. A cold start
@@ -39,7 +52,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
                 AurinkBridge.diag("drv.start", "recording")
                 return
             case .failed(let m):
-                throw DictationError(errorDescription: Self.actionable(m))
+                throw Self.failure(m)
             default: try await Task.sleep(nanoseconds: 100_000_000)
             }
         }
@@ -54,7 +67,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             for _ in 0..<40 {
                 switch recorder.phase {
                 case .recording: break
-                case .failed(let m): throw DictationError(errorDescription: Self.actionable(m))
+                case .failed(let m): throw Self.failure(m)
                 default: try await Task.sleep(nanoseconds: 100_000_000); continue
                 }
                 break
@@ -81,24 +94,28 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             }
         }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            throw DictationError(errorDescription: "沒有收到聲音,請再說一次(若一直如此,請先開啟 Aurink App 一次)")
+            throw DictationError(errorDescription: "沒有收到聲音,請再說一次")
         }
         return text
     }
 
     /// The audio session errors are precise but unreadable, and one of them has
-    /// an obvious next step. Never invent a different failure, just say what the
-    /// user can do about this one.
-    private static func actionable(_ message: String) -> String {
+    /// an obvious next step. Never invent a different failure: classify this one
+    /// so the keyboard can open the app and record there.
+    private static func failure(_ message: String) -> DictationError {
         // 560557684 is '!act': iOS refused to activate an input session for an
         // app that is in the background.
         if message.contains("560557684") {
-            return "iOS 只能在 Aurink 前景開啟麥克風,鍵盤無法在背景錄音。請開 Aurink 錄音後貼上文字"
+            return DictationError(
+                errorDescription: "iOS 不允許鍵盤在背景使用麥克風,請在 Aurink 裡錄音",
+                code: "bg-mic"
+            )
         }
-        return message
+        return DictationError(errorDescription: message)
     }
 
     func cancelDictation() {
+        bridgeTake = false
         waiter?.resume(throwing: DictationError(errorDescription: "已取消"))
         waiter = nil
         recorder.cancel()

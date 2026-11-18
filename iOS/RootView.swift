@@ -19,6 +19,7 @@ struct RootView: View {
     @State private var showOnboarding = false
     @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
     @State private var keyboardHost: KeyboardSessionHost?
+    @State private var pendingDictationURL: URL?
     @State private var showResult = false
     @State private var showKeyboard = false
 
@@ -48,7 +49,7 @@ struct RootView: View {
 
             Group {
                 switch tab {
-                case .record: RecordTab(model: model, onStop: { showResult = true })
+                case .record: RecordTab(model: model, keyboardHost: keyboardHost, onStop: { showResult = true })
                 case .history: HistoryScreen()
                 case .meeting: MeetingScreen()
                 case .settings: SettingsScreen(shortcut: "鍵盤 · 麥克風", showsKeyboardGroup: true, onKeyboardPreview: { showKeyboard = true })
@@ -83,6 +84,12 @@ struct RootView: View {
                 }))
             host.activate()
             keyboardHost = host
+            // A cold launch started by the keyboard's `aurink://dictate` may
+            // deliver `.onOpenURL` before this task has a host to hand it to.
+            if let url = pendingDictationURL {
+                pendingDictationURL = nil
+                host.handle(url: url)
+            }
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
             #if targetEnvironment(simulator)
@@ -107,7 +114,18 @@ struct RootView: View {
         }
         .onOpenURL { url in
             if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
-            else { keyboardHost?.handle(url: url) }
+            else {
+                // The keyboard handed over a take (iOS will not let it open the
+                // mic in the background). Show the recording screen so it is
+                // obvious the microphone now belongs to the app.
+                tab = .record
+                if let host = keyboardHost {
+                    host.handle(url: url)
+                } else {
+                    // Cold launch: `.task` is still wiring the host up.
+                    pendingDictationURL = url
+                }
+            }
         }
         .fullScreenCover(isPresented: $showOnboarding) {
             OnboardingView(onFinish: { showOnboarding = false })
@@ -141,6 +159,9 @@ struct RootView: View {
 
 struct RecordTab: View {
     var model: RecorderModel
+    /// Set once the app is running. When the keyboard started this take, the app's
+    /// own stop must go through the bridge, or the text never reaches the cursor.
+    var keyboardHost: KeyboardSessionHost?
     var onStop: () -> Void
     @State private var ring = false
     /// True when this tab started the take in flight. The app can end a take on
@@ -153,7 +174,18 @@ struct RecordTab: View {
         VStack(spacing: 0) {
             RecordingScreen(model: model, hint: "", showsInkBand: false)
             Button {
-                if model.isRecording { startedHere = false; model.stop(); onStop() } else { startedHere = true; model.start() }
+                if model.isRecording {
+                    startedHere = false
+                    if let host = keyboardHost, host.isDrivingSession {
+                        // Finish through the bridge: the keyboard is waiting for
+                        // this session's text, and `model.stop()` alone would
+                        // never publish it.
+                        host.finishActiveSession()
+                    } else {
+                        model.stop()
+                    }
+                    onStop()
+                } else { startedHere = true; model.start() }
             } label: {
                 ZStack {
                     if model.isRecording {
