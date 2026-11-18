@@ -1,5 +1,8 @@
 #if AURINK_LLAMA && !AURINK_KEYBOARD
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 /// The llama.cpp implementation of `LlamaBridge`, one instance for the app's
 /// lifetime.
@@ -30,6 +33,14 @@ final class LlamaCppBridge: LlamaBridge, @unchecked Sendable {
     }
 
     func generate(messages: [LlamaMessage], maxNewTokens: Int, modelURL: URL) async throws -> String {
+        #if os(iOS)
+        // A keyboard take stopped from outside the app finishes while we are
+        // backgrounded, where iOS refuses GPU work - and a background Metal
+        // attempt can abort in GGML_ASSERT before the shim's CPU retry runs.
+        // Tell the shim to load CPU-only up front.
+        let backgrounded = await MainActor.run { UIApplication.shared.applicationState != .active }
+        aurink_llama_set_force_cpu(backgrounded)
+        #endif
         let transcript = messages
         return try await Task.detached(priority: .userInitiated) {
             try Self.run(messages: transcript, maxNewTokens: maxNewTokens, modelURL: modelURL)

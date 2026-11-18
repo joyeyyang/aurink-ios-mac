@@ -61,6 +61,11 @@ final class KeyboardSessionHost {
         keyboardObserver = DarwinNotifier(name: AurinkBridge.Note.keyboardActive) { [weak self] in
             Task { @MainActor in self?.prewarmIfDue() }
         }
+        // A command issued while the app was unreachable (the keyboard cannot
+        // reliably open its app on modern iOS) sits in the App Group unread:
+        // the Darwin note fired before we existed. Pick it up now - the 30 s
+        // staleness guard in handlePendingCommand drops anything older.
+        handleQueuedCommandIfAny()
         heartbeat?.cancel()
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
@@ -83,6 +88,14 @@ final class KeyboardSessionHost {
         if snap.state == .recording || snap.state == .processing || snap.state == .launching {
             AurinkBridge.updateSnapshot { $0.state = .idle; $0.text = nil }
         }
+    }
+
+    /// Re-check for a command queued while the app was not listening. Called
+    /// on activate and when the app returns to the foreground: when the user
+    /// opens Aurink by hand within the staleness window after tapping the
+    /// keyboard mic, the take they asked for starts on its own.
+    func handleQueuedCommandIfAny() {
+        Task { [weak self] in await self?.handlePendingCommand() }
     }
 
     func deactivate() {

@@ -34,6 +34,13 @@ void aurink_llama_free(char *text);
 /// Releases the mapped model (result screen reset, background, memory warning).
 void aurink_llama_unload(void);
 
+/// When true, the next load uses 0 GPU layers from the start. iOS refuses GPU
+/// work to a backgrounded app, and a background Metal attempt can abort inside
+/// GGML_ASSERT before the decode-failure retry below ever runs - so keyboard
+/// takes finished while the app is backgrounded go straight to the CPU. A
+/// GPU-resident model is dropped so the reload actually happens.
+void aurink_llama_set_force_cpu(bool force_cpu);
+
 #ifdef __cplusplus
 }
 #endif
