@@ -18,6 +18,7 @@ struct SettingsScreen: View {
     /// Mirrored into @State so the switch redraws; the value of record lives in
     /// AurinkDemoMode (settings suite, so it survives a relaunch).
     @State private var demoOn = AurinkDemoMode.isOn
+    @State private var showDiagnostics = false
     @Environment(\.openURL) private var openURL
     #if os(macOS)
     /// AXIsProcessTrusted is a live system check, but the view has to be told
@@ -81,6 +82,11 @@ struct SettingsScreen: View {
                     row("完全離線", "音訊與文字不離開此裝置") { InkSwitch(isOn: $settings.offlineOnly) }
                     row("保留歷史", "僅存於本機,可隨時清除") { InkSegmented(options: ["7 天", "30 天", "∞"], selection: $settings.keepIndex) }
                 }
+                group("診斷") {
+                    Button { showDiagnostics = true } label: {
+                        row("鍵盤連線記錄", "App 與鍵盤兩邊的診斷足跡,複製後貼給開發者") { value("查看 →") }
+                    }.buttonStyle(.plain)
+                }
                 group("示範") {
                     row("示範模式", "不載入模型,用假引擎跑完整流程。內容都會標成示範") { InkSwitch(isOn: demoBinding) }
                 }
@@ -96,6 +102,12 @@ struct SettingsScreen: View {
         }
         .onChange(of: settings.keepIndex) { _, _ in history.prune(keepDays: settings.keepDays) }
         .sheet(isPresented: $showKeywordEditor) { KeywordEditorScreen() }
+        .sheet(isPresented: $showDiagnostics) {
+            DiagnosticsScreen(onClose: { showDiagnostics = false })
+                #if os(macOS)
+                .frame(minWidth: 520, minHeight: 560)
+                #endif
+        }
         .sheet(isPresented: $showModels) {
             ModelManagerView(onClose: { showModels = false })
                 #if os(macOS)

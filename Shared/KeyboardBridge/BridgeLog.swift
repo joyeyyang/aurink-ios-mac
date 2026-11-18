@@ -29,6 +29,16 @@ enum BridgeLog {
         return f
     }()
 
+    /// Both halves of the log, merged in time order (every line begins with
+    /// its HH:mm:ss.SSS timestamp, so a string sort is a time sort). Counts
+    /// are per process, for the 診斷 header. Read by the app only; the
+    /// keyboard's half is the whole point (its OSLog is unreachable off a Mac).
+    static func merged() -> (lines: [String], appCount: Int, keyboardCount: Int) {
+        let app = AurinkBridge.defaults?.stringArray(forKey: "aurink.diag.app") ?? []
+        let kb = AurinkBridge.defaults?.stringArray(forKey: "aurink.diag.kb") ?? []
+        return ((app + kb).sorted(), app.count, kb.count)
+    }
+
     static func write(_ tag: String, _ message: String = "") {
         let line = "\(formatter.string(from: Date())) [\(tag)] \(message)"
         queue.async {
