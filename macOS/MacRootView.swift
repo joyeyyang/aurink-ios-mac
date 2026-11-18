@@ -63,16 +63,38 @@ struct MacRootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Palette.paper)
-        .task {
-            // Build the keyword + pinyin tables now, off the main thread, so the
-            // first dictation does not pay for them while the user waits.
-            KeywordLayer.warmUpInBackground()
-            ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
-            AurinkPipeline.shared.attach(model)
-            MacZeroSwitch.shared.activate(recorder: model)
-            // The HUD follows the recorder from here on, so it shows for takes
-            // started by the hotkey and by the window alike.
-            MacFloatingPanel.shared.activate(recorder: model)
+        .task { MacBootstrap.activate(model: model) }
+    }
+}
+
+/// Wires the Mac app exactly once, whichever surface the user sees first.
+///
+/// This used to live in the window's `.task` only, so a user who never opened
+/// the window (menu bar only) got no hotkey, no HUD and no paste-at-cursor.
+@MainActor
+enum MacBootstrap {
+    private static var done = false
+
+    static func activate(model: RecorderModel) {
+        guard !done else { return }
+        done = true
+        // Build the keyword + pinyin tables now, off the main thread, so the
+        // first dictation does not pay for them while the user waits.
+        KeywordLayer.warmUpInBackground()
+        ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
+        AurinkPipeline.shared.attach(model)
+        MacZeroSwitch.shared.activate(recorder: model)
+        // The HUD follows the recorder from here on, so it shows for takes
+        // started by the hotkey and by the window alike.
+        MacFloatingPanel.shared.activate(recorder: model)
+        // Launch-argument hook, like the screenshot workflow: `-aurinkPanelPreview`
+        // shows the finished card without recording, so its layout can be checked
+        // without speaking into the microphone.
+        if UserDefaults.standard.bool(forKey: "aurinkPanelPreview") {
+            MacFloatingPanel.shared.showResult(
+                "這是完成後的文字,會留在懸浮視窗上,並告訴你文字去了哪裡。",
+                note: "已複製 · 需在系統設定 > 隱私權與安全性 > 輔助使用開啟 Aurink"
+            )
         }
     }
 }
@@ -91,5 +113,7 @@ struct MacPopover: View {
             RecordingScreen(model: model, hint: "⌥ Space").padding(.horizontal, 22)
         }
         .background(Palette.paper)
+        // Menu-bar-only use must still get the hotkey, the HUD and the paste.
+        .task { MacBootstrap.activate(model: model) }
     }
 }

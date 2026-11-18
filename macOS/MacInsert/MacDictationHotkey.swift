@@ -122,8 +122,33 @@ final class MacZeroSwitch {
         AurinkPipeline.shared.onFinal = { text in
             let fromHotkey = MacZeroSwitch.shared.hotkeyDriven
             MacZeroSwitch.shared.hotkeyDriven = false
-            guard fromHotkey, SettingsStore.shared.autoPaste, !text.isEmpty else { return }
-            Task { _ = await MacPaster.paste(text) }
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            guard fromHotkey else {
+                // Recorded from the app itself: the text is already on screen,
+                // so the panel only confirms the take finished.
+                MacFloatingPanel.shared.showResult(trimmed, note: nil)
+                return
+            }
+            guard SettingsStore.shared.autoPaste else {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(trimmed, forType: .string)
+                MacFloatingPanel.shared.showResult(trimmed, note: "已複製 · 自動貼上已關閉")
+                return
+            }
+            // Say what actually happened: a silent fallback to the clipboard
+            // looks exactly like "nothing happened" from the user's side.
+            Task {
+                switch await MacPaster.paste(trimmed) {
+                case .pasted:
+                    MacFloatingPanel.shared.showResult(trimmed, note: "已貼到游標處")
+                case .needsAccessibility:
+                    MacFloatingPanel.shared.showResult(
+                        trimmed,
+                        note: "已複製 · 需在系統設定 > 隱私權與安全性 > 輔助使用開啟 Aurink"
+                    )
+                }
+            }
         }
     }
 }

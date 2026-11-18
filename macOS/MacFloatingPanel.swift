@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 /// The dictation HUD: a small ink-on-paper panel that floats over whatever app
@@ -20,11 +21,17 @@ import SwiftUI
 final class MacFloatingPanel {
     static let shared = MacFloatingPanel()
 
-    /// Panel size. Wide enough for one comfortable line of live text.
+    /// Panel size. Wide enough for one comfortable line of live text; the
+    /// finished card is taller because it also says what happened to the text.
     private static let size = NSSize(width: 420, height: 116)
+    private static let resultSize = NSSize(width: 420, height: 152)
 
     private var panel: FloatingPanel?
     private var recorder: RecorderModel?
+    /// What the panel shows after a take: the user's words, plus what happened
+    /// to them (pasted, copied, needs a permission).
+    private let state = FloatingPanelState()
+    private var resultHide: Task<Void, Never>?
     /// True while the placement for the current appearance was chosen. Dragging
     /// the panel must not be undone by the next phase change.
     private var placed = false
@@ -53,9 +60,44 @@ final class MacFloatingPanel {
         guard let recorder else { return }
         switch recorder.phase {
         case .preparing, .recording, .transcribing:
+            // A new take supersedes the previous result card.
+            if state.showsFinal {
+                resultHide?.cancel()
+                state.showsFinal = false
+                state.note = nil
+                panel?.setContentSize(Self.size)
+            }
             show()
         case .idle, .failed:
-            hide()
+            // Keep the finished text on screen for a moment: hiding the moment
+            // phase goes idle is how the result never appeared at all.
+            if !state.showsFinal { hide() }
+        }
+    }
+
+    /// Show the finished take in the panel for a few seconds.
+    ///
+    /// The phase goes idle the instant transcription ends, and the panel used to
+    /// hide right then - so the words the user just spoke were never shown in
+    /// the HUD, only in the app window they were not looking at.
+    func showResult(_ text: String, note: String?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        state.finalText = trimmed
+        state.note = note
+        state.showsFinal = true
+        show()
+        panel?.setContentSize(Self.resultSize)
+        resultHide?.cancel()
+        // Longer when the note asks the user to do something (a permission).
+        let seconds: UInt64 = (note?.contains("輔助使用") == true) ? 10 : 6
+        resultHide = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard let self, !Task.isCancelled else { return }
+            self.state.showsFinal = false
+            self.state.note = nil
+            self.panel?.setContentSize(Self.size)
+            self.syncVisibility()
         }
     }
 
@@ -92,9 +134,9 @@ final class MacFloatingPanel {
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.animationBehavior = .utilityWindow
-        panel.contentView = NSHostingView(
-            rootView: MacFloatingPanelView(model: recorder).frame(width: Self.size.width, height: Self.size.height)
-        )
+        let host = NSHostingView(rootView: MacFloatingPanelView(model: recorder, state: state))
+        host.autoresizingMask = [.width, .height]
+        panel.contentView = host
         return panel
     }
 
@@ -116,13 +158,24 @@ private final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
+/// What the panel is showing beyond the live take: the finished text and what
+/// happened to it. Observable so the panel redraws without a recording in flight.
+@MainActor @Observable
+final class FloatingPanelState {
+    var finalText: String = ""
+    var note: String? = nil
+    var showsFinal: Bool = false
+}
+
 /// The panel's contents, in the same ink-on-paper language as the rest of the app.
 struct MacFloatingPanelView: View {
     var model: RecorderModel
+    var state: FloatingPanelState
 
     private var isTranscribing: Bool { model.phase == .transcribing }
 
     private var statusText: String {
+        if state.showsFinal { return "完成" }
         switch model.phase {
         case .preparing: return "準備中"
         case .recording: return "錄音中"
@@ -143,14 +196,18 @@ struct MacFloatingPanelView: View {
                     Text("⌥Space").font(AFont.mono(9)).tracking(1.5).foregroundStyle(Palette.grey)
                     Text("停止").font(AFont.mono(9)).tracking(1.5).foregroundStyle(Palette.grey)
                 }
-                Text(clockText)
-                    .font(AFont.mono(13, .bold))
-                    .monospacedDigit()
+                if !state.showsFinal {
+                    Text(clockText)
+                        .font(AFont.mono(13, .bold))
+                        .monospacedDigit()
+                }
             }
             .foregroundStyle(Palette.ink)
 
-            liveText
-                .padding(.top, 8)
+            Group {
+                if state.showsFinal { resultText } else { liveText }
+            }
+            .padding(.top, 8)
 
             LevelMeter(level: model.level, active: model.isRecording)
                 .padding(.top, 9)
@@ -160,6 +217,26 @@ struct MacFloatingPanelView: View {
         .background(Palette.paper)
         .overlay(Rectangle().stroke(Palette.ink, lineWidth: 1.5))
         .preferredColorScheme(.light)
+    }
+
+    /// The finished text plus what happened to it (pasted / copied / needs a
+    /// permission), so "did it work?" is answered without opening the app.
+    private var resultText: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(state.finalText)
+                .font(AFont.serif(15, .semibold))
+                .lineSpacing(4)
+                .foregroundStyle(Palette.ink)
+                .lineLimit(2)
+                .truncationMode(.head)
+            if let note = state.note {
+                Text(note)
+                    .font(AFont.sans(10.5))
+                    .foregroundStyle(Palette.grey)
+                    .lineLimit(2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The words so far. At most two lines: this is a glance, not a transcript.

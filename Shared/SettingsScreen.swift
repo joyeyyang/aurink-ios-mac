@@ -19,6 +19,11 @@ struct SettingsScreen: View {
     /// AurinkDemoMode (settings suite, so it survives a relaunch).
     @State private var demoOn = AurinkDemoMode.isOn
     @Environment(\.openURL) private var openURL
+    #if os(macOS)
+    /// AXIsProcessTrusted is a live system check, but the view has to be told
+    /// when to ask again - the user grants it in System Settings, outside.
+    @State private var axTrusted = MacPaster.hasAccessibility
+    #endif
 
     var body: some View {
         ScrollView {
@@ -40,6 +45,15 @@ struct SettingsScreen: View {
                     row("潤飾力度", "從逐字到重寫") { InkSegmented(options: ["輕", "中", "重"], selection: $settings.strength) }
                     row("語氣", nil) { value("工作訊息", dim: true) }
                     row("完成後自動貼上", nil) { InkSwitch(isOn: $settings.autoPaste) }
+                    #if os(macOS)
+                    if settings.autoPaste {
+                        Button { MacPaster.openAccessibilitySettings() } label: {
+                            row("自動貼上權限", axTrusted ? "已允許,文字會直接進到游標處" : "未允許,文字只會複製到剪貼板") {
+                                value(axTrusted ? "已允許" : "開啟設定 →", dim: axTrusted)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                    #endif
                     row("用模型潤飾", "關閉就只用規則潤飾") { InkSwitch(isOn: $settings.polishWithModel) }
                 }
                 group("關鍵字") {
@@ -74,7 +88,12 @@ struct SettingsScreen: View {
             }
             .padding(.bottom, 24)
         }
-        .onAppear { perms.refresh(); models.refresh() }
+        .onAppear {
+            perms.refresh(); models.refresh()
+            #if os(macOS)
+            axTrusted = MacPaster.hasAccessibility
+            #endif
+        }
         .onChange(of: settings.keepIndex) { _, _ in history.prune(keepDays: settings.keepDays) }
         .sheet(isPresented: $showKeywordEditor) { KeywordEditorScreen() }
         .sheet(isPresented: $showModels) {
