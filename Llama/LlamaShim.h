@@ -1,6 +1,10 @@
 #ifndef AURINK_LLAMA_SHIM_H
 #define AURINK_LLAMA_SHIM_H
 
+/// Plain C, so `bool` needs stdbool.h here (C++ gets it built in, the
+/// Swift-bridging PCH does not).
+#include <stdbool.h>
+
 /// The only llama.cpp surface the Swift side sees.
 ///
 /// Why a shim instead of `import llama`: `whisper.xcframework` ships an older
