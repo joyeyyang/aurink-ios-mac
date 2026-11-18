@@ -92,7 +92,11 @@ final class KeywordCorrector: KeywordCorrecting {
                     keywordID: c.keywordID, reason: .commonWord))
                 continue
             }
-            if !options.automaticPhonetic && c.rule != .learned && c.rule != .alias {
+            if !options.automaticPhonetic && c.rule != .learned && c.rule != .alias && c.cost > 0.0001 {
+                // "Same sound" is not the risky part: an average cost of 0 means
+                // every syllable matched exactly, tone included, which is what the
+                // 關鍵字校正 switch promises. Near hits (a tone slip, a merged
+                // initial) stay suggestions until 音近自動替換 is turned on.
                 suppressed.append(SuppressedCandidate(range: c.start..<c.end, original: c.window, suggested: c.replacement, keywordID: c.keywordID, reason: .needsReview))
                 continue
             }

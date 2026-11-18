@@ -148,9 +148,21 @@ check(PinyinTable.readings(of: "垃").contains { $0.raw == "le" && $0.tone == 4 
 check(PinyinTable.readings(of: "頤").contains { $0.raw == "yi" && $0.tone == 2 }, "頤 reads yi2")
 check(ChineseNormalize.toTraditional("知仪开会") == "知儀開會", "simplified input normalizes")
 
-// Default mode: fuzzy/phonetic evidence alone is review-only.
-let safe = KeywordCorrector(store: store).correct("我明天要跟知儀開會")
-check(!safe.didChange && safe.suppressed.contains { $0.reason == .needsReview }, "default phonetic matches require review")
+// Default mode: an identical reading (same syllables AND tones) is applied,
+// because that is what the 關鍵字校正 switch promises. A near miss (a tone slip)
+// is still only a suggestion until 音近自動替換 is turned on.
+let exactSound = KeywordCorrector(store: store).correct("我明天要跟知儀開會")
+check(exactSound.corrected == "我明天要跟知頤開會" && exactSound.spans.count == 1,
+      "identical pinyin is applied by default")
+let nearSound = KeywordCorrector(store: store).correct("我明天要跟知意開會")
+check(!nearSound.didChange && nearSound.suppressed.contains { $0.reason == .needsReview },
+      "near phonetic matches still require review")
+
+// Owner's report: the ASR wrote the name's homophone (楊知怡 for 楊知頤).
+let nameStore = KeywordStore(fileURL: tmp.appendingPathComponent("name.json"))
+nameStore.add(text: "楊知頤")
+let name = KeywordCorrector(store: nameStore).correct("我是楊知怡，昨天開會")
+check(name.corrected == "我是楊知頤，昨天開會", "a listed name's homophone is corrected by default")
 
 // Real speaker observations: explicit aliases may recover arbitrary scripts.
 let realStore = KeywordStore(fileURL: tmp.appendingPathComponent("real.json"))
