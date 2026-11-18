@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -44,6 +45,10 @@ namespace {
 std::mutex g_lock;
 llama_model *g_model = nullptr;
 std::string g_modelPath;
+/// iOS refuses GPU work to a backgrounded app. Once Metal fails mid-decode the
+/// model is reloaded without GPU layers, so later calls stop paying for a
+/// backend this process cannot use.
+bool g_gpuDisabled = false;
 
 void setError(char **error, const std::string &message) {
     if (error == nullptr) { return; }
@@ -80,6 +85,42 @@ std::string stripThinking(const std::string &input) {
         t.erase(open, closeEnd + 1 - open);
     }
     return trim(t);
+}
+
+/// True when the text carries an actual word. A run whose decode step fails (iOS
+/// refuses GPU work from a backgrounded app) returns one punctuation mark like
+/// "!" and used to look like a finished polish, so treat that as no output.
+bool hasWordCharacter(const std::string &text) {
+    // Walk UTF-8 code points: full-width punctuation ("！", "。") is >= 0x80 too,
+    // so the byte value alone cannot tell a word from a mark.
+    size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[i]);
+        uint32_t cp = lead;
+        size_t len = 1;
+        if ((lead & 0xE0) == 0xC0) { cp = lead & 0x1F; len = 2; }
+        else if ((lead & 0xF0) == 0xE0) { cp = lead & 0x0F; len = 3; }
+        else if ((lead & 0xF8) == 0xF0) { cp = lead & 0x07; len = 4; }
+        for (size_t k = 1; k < len && i + k < text.size(); k++) {
+            cp = (cp << 6) | (static_cast<unsigned char>(text[i + k]) & 0x3F);
+        }
+        i += len;
+        if (cp < 0x80) {
+            const bool asciiWord = (cp >= '0' && cp <= '9') ||
+                                   (cp >= 'A' && cp <= 'Z') ||
+                                   (cp >= 'a' && cp <= 'z');
+            if (asciiWord) { return true; }
+        } else if ((cp >= 0x00C0 && cp <= 0x024F) ||  // Latin letters with accents
+                   (cp >= 0x0370 && cp <= 0x03FF) ||  // Greek
+                   (cp >= 0x0400 && cp <= 0x04FF) ||  // Cyrillic
+                   (cp >= 0x3040 && cp <= 0x30FF) ||  // Hiragana / Katakana
+                   (cp >= 0x3400 && cp <= 0x4DBF) ||  // CJK extension A
+                   (cp >= 0x4E00 && cp <= 0x9FFF) ||  // CJK unified
+                   (cp >= 0xAC00 && cp <= 0xD7AF)) {  // Hangul
+            return true;
+        }
+    }
+    return false;
 }
 
 bool decodeTokens(llama_context *ctx, const llama_token *tokens, int count, int startPos,
@@ -129,7 +170,7 @@ bool ensureModel(const std::string &path) {
     llama_backend_init();
     ggml_backend_load_all(); // no-op when backends are statically linked
     llama_model_params params = llama_model_default_params();
-    params.n_gpu_layers = 99; // Metal where the build has it; CPU builds ignore it
+    params.n_gpu_layers = g_gpuDisabled ? 0 : 99; // Metal where the build has it; CPU builds ignore it
     g_model = llama_model_load_from_file(path.c_str(), params);
     if (g_model == nullptr) { return false; }
     g_modelPath = path;
@@ -146,6 +187,15 @@ bool ensureModel(const std::string &path) {
 
 } // namespace
 
+/// One generation pass with `g_lock` already held; defined below the entry point.
+static char *generateLocked(const char *model_path,
+                            const char *const *roles,
+                            const char *const *contents,
+                            int count,
+                            int max_new_tokens,
+                            char **error,
+                            bool *decodeFailedOut);
+
 extern "C" char *aurink_llama_generate(const char *model_path,
                                        const char *const *roles,
                                        const char *const *contents,
@@ -153,13 +203,42 @@ extern "C" char *aurink_llama_generate(const char *model_path,
                                        int max_new_tokens,
                                        char **error) {
     if (error != nullptr) { *error = nullptr; }
+    std::lock_guard<std::mutex> guard(g_lock);
+    bool decodeFailed = false;
+    char *out = generateLocked(model_path, roles, contents, count, max_new_tokens, error,
+                               &decodeFailed);
+    if (out == nullptr && decodeFailed && !g_gpuDisabled) {
+        // iOS refuses GPU work to a backgrounded app: Metal fails on the first
+        // decode step and the run would hand back one character ("!"). Reload
+        // without GPU layers and run the same request on the CPU instead.
+        g_gpuDisabled = true;
+        dropModel();
+        if (error != nullptr && *error != nullptr) {
+            std::free(*error);
+            *error = nullptr;
+        }
+        decodeFailed = false;
+        out = generateLocked(model_path, roles, contents, count, max_new_tokens, error,
+                             &decodeFailed);
+    }
+    return out;
+}
+
+/// One generation attempt. Caller holds `g_lock`.
+static char *generateLocked(const char *model_path,
+                     const char *const *roles,
+                     const char *const *contents,
+                     int count,
+                     int max_new_tokens,
+                     char **error,
+                     bool *decodeFailedOut) {
+    *decodeFailedOut = false;
     if (model_path == nullptr || roles == nullptr || contents == nullptr || count <= 0) {
         setError(error, "參數不完整");
         return nullptr;
     }
     if (max_new_tokens <= 0) { max_new_tokens = 512; }
 
-    std::lock_guard<std::mutex> guard(g_lock);
     const auto startedAll = std::chrono::steady_clock::now();
     const auto startedLoad = startedAll;
     if (!ensureModel(model_path)) {
@@ -257,7 +336,7 @@ extern "C" char *aurink_llama_generate(const char *model_path,
                                                  static_cast<int32_t>(sizeof(piece)), 0, false);
         if (written > 0) { out.append(piece, static_cast<size_t>(written)); }
         generated++;
-        if (!decodeTokens(ctx, &tok, 1, n + i)) { break; }
+        if (!decodeTokens(ctx, &tok, 1, n + i)) { *decodeFailedOut = true; break; }
     }
     const double decodeMs = msSince(startedDecode);
     llama_sampler_free(smpl);
@@ -275,7 +354,11 @@ extern "C" char *aurink_llama_generate(const char *model_path,
     }
 
     const std::string cleaned = stripThinking(out);
-    if (cleaned.empty()) {
+    if (*decodeFailedOut) {
+        setError(error, "推論中斷(裝置不允許背景使用 GPU)");
+        return nullptr;
+    }
+    if (cleaned.empty() || !hasWordCharacter(cleaned)) {
         setError(error, "模型沒有輸出");
         return nullptr;
     }

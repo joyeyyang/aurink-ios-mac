@@ -92,6 +92,28 @@ struct RootView: View {
             }
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
+            // Diagnostic probe: `-aurinkPolishProbe <text>` runs one real polish
+            // pass and prints what happened, so the engine can be checked on the
+            // phone without speaking. Used from devicectl during development.
+            if let probe = args.string(forKey: "aurinkPolishProbe") {
+                Task { @MainActor in
+                    let pipeline = AurinkPipeline.shared.polish
+                    await pipeline.polish(raw: probe)
+                    let result = pipeline.result
+                    let report = """
+                    AURINK_POLISH_PROBE_BEGIN
+                    phase=\(String(describing: pipeline.phase))
+                    usedFallback=\(result.map { String($0.usedFallback) } ?? "nil")
+                    engine=\(result?.engineName ?? "nil")
+                    caveat=\(result?.caveat ?? "nil")
+                    text=\(result?.text ?? "")
+                    timings=\(pipeline.timings.summary)
+                    AURINK_POLISH_PROBE_END
+                    """
+                    print(report)
+                    AurinkBridge.diag("probe.polish", report.replacingOccurrences(of: "\n", with: " | "))
+                }
+            }
             #if targetEnvironment(simulator)
             // Simulator-only hook for checking the warm take path:
             // `-aurinkSelfTake 3` records for three seconds after launch and
