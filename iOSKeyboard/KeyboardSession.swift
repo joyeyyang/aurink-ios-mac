@@ -73,7 +73,7 @@ final class KeyboardSession: ObservableObject {
             // one-time recovery: once it has run with standby on, every later
             // session records in the background and nothing switches apps.
             message = "正在開啟 Aurink。之後只要背景待命開著,就能在鍵盤直接錄音"
-            openURL(url)
+            _ = openURL(url)
         }
         launchTimeout?.cancel()
         launchTimeout = Task { [weak self] in
