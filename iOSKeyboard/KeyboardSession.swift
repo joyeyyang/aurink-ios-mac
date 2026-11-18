@@ -63,16 +63,19 @@ final class KeyboardSession: ObservableObject {
         message = nil
         elapsed = 0
         state = .launching
-        if AurinkBridge.appIsForeground() {
-            // Aurink is the app on screen, so the mic is legal here: drive it
-            // directly and let the snapshot report progress.
-            AurinkBridge.diag("kb.start", "app foreground, command sent")
+        if AurinkBridge.appIsAlive() {
+            // The app is running: standby may have armed an input-capable
+            // session in the foreground, and iOS lets a background app start
+            // audio on a session that is already active. Ask it to record; if
+            // the session was not armed, the failure comes back as "bg-mic" and
+            // we hand the take over below.
+            AurinkBridge.diag("kb.start", "app alive, command sent foreground=\(AurinkBridge.appIsForeground())")
             AurinkBridge.send(.start, sessionID: sessionID)
         } else {
-            // Any other app: iOS refuses the mic to a background app (unless
-            // standby already armed the session) and refuses to let a keyboard
-            // launch one. Leave the request and say exactly what to do.
-            AurinkBridge.diag("kb.start", "app not foreground, handoff alive=\(AurinkBridge.appIsAlive())")
+            // The app is not running (or standby is off). iOS will not let the
+            // keyboard launch it, so leave the request and tell the user to
+            // switch: the app starts that take as soon as it becomes active.
+            AurinkBridge.diag("kb.start", "app not alive, handoff")
             AurinkBridge.writeHandoff(sessionID: sessionID)
             if let url = AurinkBridge.dictationURL(sessionID: sessionID) { _ = openURL(url) }
             requestHandoffNotification(sessionID: sessionID)
