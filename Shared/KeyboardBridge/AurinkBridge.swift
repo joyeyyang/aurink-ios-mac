@@ -47,6 +47,9 @@ enum AurinkBridge {
     enum Note {
         static let snapshotChanged = "com.joyeyyang.aurink.session.changed"
         static let commandIssued = "com.joyeyyang.aurink.session.command"
+        /// Posted by the keyboard every time it appears, so a live app can
+        /// prewarm ASR before the first mic tap instead of during it.
+        static let keyboardActive = "com.joyeyyang.aurink.keyboard.active"
     }
 
     static var defaults: UserDefaults? { UserDefaults(suiteName: appGroupID) }

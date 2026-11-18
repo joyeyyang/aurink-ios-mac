@@ -22,6 +22,9 @@ final class KeyboardSession: ObservableObject {
     private var launchTimeout: Task<Void, Never>?
 
     func attach() {
+        // Tell the app the keyboard is on screen; if it is alive it prewarms
+        // ASR now, so the first tap does not pay the model load in 準備中.
+        DarwinNotifier.post(AurinkBridge.Note.keyboardActive)
         guard observer == nil else { refresh(); return }
         observer = DarwinNotifier(name: AurinkBridge.Note.snapshotChanged) { [weak self] in
             Task { @MainActor in self?.refresh() }
