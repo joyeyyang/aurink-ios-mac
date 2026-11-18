@@ -48,7 +48,11 @@ final class StandbyAudio {
     /// opened from the background without a new activation. False when the
     /// mic permission has not been granted yet (session falls back to
     /// playback-only until it is).
-    private(set) var inputReady = false
+    ///
+    /// Read from the capture queue (`MicCapture.start` runs off the main
+    /// actor), so it is deliberately unchecked: a plain flag whose worst case
+    /// is reading it one take too early.
+    nonisolated(unsafe) private(set) var inputReady = false
     private var player: AVAudioPlayer?
 
     private init() {}

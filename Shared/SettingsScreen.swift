@@ -18,6 +18,11 @@ struct SettingsScreen: View {
     /// Mirrored into @State so the switch redraws; the value of record lives in
     /// AurinkDemoMode (settings suite, so it survives a relaunch).
     @State private var demoOn = AurinkDemoMode.isOn
+    #if os(iOS)
+    /// Whether the keyboard may post its "tap to record" banner. The extension
+    /// cannot ask for permission itself.
+    @State private var notifyOn = false
+    #endif
     @State private var showDiagnostics = false
     @Environment(\.openURL) private var openURL
     #if os(macOS)
@@ -76,6 +81,13 @@ struct SettingsScreen: View {
                         row("背景待命", "離開 App 後仍可在鍵盤直接錄音。背景會保持音訊 session 待命;麥克風只在錄音當下開啟") {
                             InkSwitch(isOn: $settings.standby)
                         }
+                        #if os(iOS)
+                        Button { Task { notifyOn = await KeyboardNotify.ask() } } label: {
+                            row("錄音通知", notifyOn ? "已允許。鍵盤按麥克風時會跳通知,點一下就進 Aurink 錄音" : "iOS 不讓鍵盤開麥克風或開 App,開啟通知後只要點一下就能錄音") {
+                                value(notifyOn ? "已允許" : "開啟 →", dim: notifyOn)
+                            }
+                        }.buttonStyle(.plain)
+                        #endif
                     }
                 }
                 group("隱私") {
@@ -98,6 +110,9 @@ struct SettingsScreen: View {
             perms.refresh(); models.refresh()
             #if os(macOS)
             axTrusted = MacPaster.hasAccessibility
+            #endif
+            #if os(iOS)
+            Task { notifyOn = await KeyboardNotify.isAllowed }
             #endif
         }
         .onChange(of: settings.keepIndex) { _, _ in history.prune(keepDays: settings.keepDays) }

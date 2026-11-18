@@ -10,6 +10,12 @@ enum AurinkBridge {
     static let snapshotKey = "aurink.session.snapshot"
     static let commandKey = "aurink.session.command"
     static let heartbeatKey = "aurink.app.heartbeat"
+    static let handoffKey = "aurink.session.handoff"
+    static let foregroundKey = "aurink.app.foreground"
+
+    /// A handoff older than this is left over from another day; starting a take
+    /// for it would record with nobody having pressed anything.
+    static let handoffTTL: TimeInterval = 180
 
     /// Heartbeat older than this means the app is not alive to record in the background.
     static let heartbeatTTL: TimeInterval = 6
@@ -96,6 +102,36 @@ enum AurinkBridge {
         return try? JSONDecoder().decode(CommandEnvelope.self, from: data)
     }
 
+    // MARK: Handoff (keyboard -> app, user brings the app forward)
+
+    /// iOS gives a keyboard extension no microphone and no way to open this app
+    /// (verified on iOS 26: the responder `openURL:` path reports success and
+    /// does nothing, and the app's own mic activation fails with `!act` while it
+    /// is in the background). What the keyboard *can* do is leave a request
+    /// here; the app starts that take by itself when the user brings it forward.
+    ///
+    /// This is the fallback path: when standby armed the audio session in the
+    /// foreground, a background take needs no switch at all.
+    struct Handoff: Codable, Equatable {
+        var sessionID: String
+        var requestedAt: Date
+    }
+
+    static func writeHandoff(sessionID: String) {
+        let handoff = Handoff(sessionID: sessionID, requestedAt: Date())
+        if let data = try? JSONEncoder().encode(handoff) { defaults?.set(data, forKey: handoffKey) }
+    }
+
+    /// Fresh, unconsumed requests only.
+    static func readHandoff(now: Date = Date()) -> Handoff? {
+        guard let data = defaults?.data(forKey: handoffKey),
+              let handoff = try? JSONDecoder().decode(Handoff.self, from: data),
+              now.timeIntervalSince(handoff.requestedAt) < handoffTTL else { return nil }
+        return handoff
+    }
+
+    static func clearHandoff() { defaults?.removeObject(forKey: handoffKey) }
+
     // MARK: Heartbeat (app -> keyboard)
 
     static func beat() { defaults?.set(Date().timeIntervalSince1970, forKey: heartbeatKey) }
@@ -103,6 +139,18 @@ enum AurinkBridge {
     static func appIsAlive(now: Date = Date()) -> Bool {
         let t = defaults?.double(forKey: heartbeatKey) ?? 0
         return t > 0 && now.timeIntervalSince1970 - t < heartbeatTTL
+    }
+
+    /// The app reports this on every scene phase change. A keyboard is only ever
+    /// on screen while some *other* app is in front, so this lets the mic key go
+    /// straight to the handoff instead of asking for a mic the OS will refuse.
+    /// Still gated on the heartbeat: a killed app never writes "background".
+    static func setAppForeground(_ on: Bool) {
+        defaults?.set(on, forKey: foregroundKey)
+    }
+
+    static func appIsForeground() -> Bool {
+        appIsAlive() && (defaults?.bool(forKey: foregroundKey) ?? false)
     }
 
     // MARK: Diagnostics
