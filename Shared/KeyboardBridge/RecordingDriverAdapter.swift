@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS) && !AURINK_KEYBOARD
+import UIKit
+#endif
 
 /// Connects the keyboard bridge to the live recorder. `polish` is slice B's entry point
 /// (raw ASR text in, final text out); pass `{ $0 }` to insert the raw transcript.
@@ -87,9 +90,18 @@ final class RecordingDriverAdapter: DictationSessionDriver {
             recorder.stop()
             AurinkBridge.diag("drv.stop", "stop requested")
             // Never leave the keyboard waiting on a take that will not finish
-            // (decode stuck, model unloaded underneath us).
+            // (decode stuck, model unloaded underneath us). A backgrounded
+            // finish polishes on the CPU (GPU is refused there), which can
+            // take well over 30 s for a 2B model - give it room.
+            let timeoutNanos: UInt64 = {
+                #if os(iOS) && !AURINK_KEYBOARD
+                return UIApplication.shared.applicationState == .active ? 30_000_000_000 : 90_000_000_000
+                #else
+                return 30_000_000_000
+                #endif
+            }()
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: timeoutNanos)
                 guard let self, let pending = self.waiter else { return }
                 self.waiter = nil
                 AurinkBridge.diag("drv.stop", "timed out waiting for transcript")

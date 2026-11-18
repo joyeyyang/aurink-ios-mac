@@ -49,6 +49,11 @@ std::string g_modelPath;
 /// model is reloaded without GPU layers, so later calls stop paying for a
 /// backend this process cannot use.
 bool g_gpuDisabled = false;
+/// Set by the Swift side when the app is not in the foreground: skip Metal
+/// entirely instead of discovering the refusal mid-decode (or dying in it).
+bool g_forceCPU = false;
+/// Whether the resident model was loaded with GPU layers.
+bool g_modelUsedGPU = false;
 
 void setError(char **error, const std::string &message) {
     if (error == nullptr) { return; }
@@ -152,6 +157,7 @@ void dropModel() {
         g_model = nullptr;
     }
     g_modelPath.clear();
+    g_modelUsedGPU = false;
 }
 
 // ggml's Metal devices assert on process exit if a model is still resident
@@ -170,9 +176,10 @@ bool ensureModel(const std::string &path) {
     llama_backend_init();
     ggml_backend_load_all(); // no-op when backends are statically linked
     llama_model_params params = llama_model_default_params();
-    params.n_gpu_layers = g_gpuDisabled ? 0 : 99; // Metal where the build has it; CPU builds ignore it
+    params.n_gpu_layers = (g_gpuDisabled || g_forceCPU) ? 0 : 99; // Metal where the build has it; CPU builds ignore it
     g_model = llama_model_load_from_file(path.c_str(), params);
     if (g_model == nullptr) { return false; }
+    g_modelUsedGPU = params.n_gpu_layers > 0;
     g_modelPath = path;
     // Registered AFTER the first load on purpose: ggml's Metal device registry is
     // a function-local static built during load, and atexit runs LIFO, so our
@@ -195,6 +202,12 @@ static char *generateLocked(const char *model_path,
                             int max_new_tokens,
                             char **error,
                             bool *decodeFailedOut);
+
+extern "C" void aurink_llama_set_force_cpu(bool force_cpu) {
+    std::lock_guard<std::mutex> guard(g_lock);
+    g_forceCPU = force_cpu;
+    if (force_cpu && g_modelUsedGPU) { dropModel(); }
+}
 
 extern "C" char *aurink_llama_generate(const char *model_path,
                                        const char *const *roles,

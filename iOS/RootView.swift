@@ -19,6 +19,7 @@ struct RootView: View {
     @State private var showOnboarding = false
     @State private var model = RecorderModel(modelsDirectory: ModelManager.shared.asrDirectory)
     @State private var keyboardHost: KeyboardSessionHost?
+    @Environment(\.scenePhase) private var scenePhase
     @State private var pendingDictationURL: URL?
     @State private var showResult = false
     @State private var showKeyboard = false
@@ -133,6 +134,10 @@ struct RootView: View {
             if args.bool(forKey: "aurinkOnboarding") || (!SettingsStore.shared.onboardingDone && !args.bool(forKey: "aurinkSkipOnboarding")) {
                 showOnboarding = true
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            // Manual app-open after a keyboard tap: resume the queued take.
+            if phase == .active { keyboardHost?.handleQueuedCommandIfAny() }
         }
         .onOpenURL { url in
             if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
