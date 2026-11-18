@@ -57,6 +57,16 @@ final class MicCapture {
     func start(keepAlive: Bool = false) throws {
         countLock.lock(); _capturedFrames = 0; countLock.unlock()
         #if os(iOS)
+        // When standby armed an input-capable session in the foreground, all
+        // iOS lets a backgrounded app do is start audio on that session -
+        // re-configuring or re-activating here is exactly what it refuses
+        // with '!act' 560557684. Skip straight to the engine in that case.
+        #if !AURINK_KEYBOARD
+        let standbyArmed = StandbyAudio.shared.inputReady && !keepAlive
+        #else
+        let standbyArmed = false
+        #endif
+        if !standbyArmed {
         let session = AVAudioSession.sharedInstance()
         if keepAlive {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
@@ -80,6 +90,7 @@ final class MicCapture {
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         }
         AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
+        }
         #endif
 
         let input = engine.inputNode
