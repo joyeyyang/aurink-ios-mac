@@ -28,6 +28,11 @@ final class SettingsStore {
     /// (syntax + POS table + MOE headwords), not the raw score, authorises a
     /// rewrite, so this can safely default to on.
     var keywordAutoPhonetic: Bool { didSet { defaults.set(keywordAutoPhonetic, forKey: "keywordAutoPhonetic") } }
+    /// Trailing-silence auto-stop. DEFAULT OFF: a take ends only when the user
+    /// presses stop; a pause to think must never cut it.
+    var silenceAutoStop: Bool { didSet { defaults.set(silenceAutoStop, forKey: "silenceAutoStop") } }
+    /// Seconds of trailing quiet that end a take when `silenceAutoStop` is on.
+    var silenceStopSeconds: Int { didSet { defaults.set(silenceStopSeconds, forKey: "silenceStopSeconds") } }
     /// Layer 3: the on-device polish model itself (off = rules only).
     var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
     /// Mac only: meetings also capture the system audio (the other side of a call).
@@ -65,6 +70,8 @@ final class SettingsStore {
         keywordCorrection = defaults.object(forKey: "keywordCorrection") == nil ? true : defaults.bool(forKey: "keywordCorrection")
         keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
         keywordAutoPhonetic = defaults.object(forKey: "keywordAutoPhonetic") == nil ? true : defaults.bool(forKey: "keywordAutoPhonetic")
+        silenceAutoStop = defaults.bool(forKey: "silenceAutoStop")
+        silenceStopSeconds = defaults.object(forKey: "silenceStopSeconds") == nil ? 6 : max(3, min(15, defaults.integer(forKey: "silenceStopSeconds")))
         meetingSystemAudio = defaults.bool(forKey: "meetingSystemAudio")
         meetingDiarization = defaults.object(forKey: "meetingDiarization") as? Bool ?? true
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")

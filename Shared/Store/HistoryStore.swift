@@ -11,6 +11,9 @@ struct HistoryRecord: Identifiable, Codable, Equatable {
     var text: String
     var kind: Kind = .plain
     var duration: TimeInterval?
+    /// True when the take failed after speech was recognised (kept so the raw
+    /// words are not lost). Old records decode as false.
+    var failed: Bool = false
 }
 
 /// One day of history for the list screen.
@@ -54,10 +57,10 @@ final class HistoryStore {
 
     @discardableResult
     func add(text: String, raw: String = "", kind: HistoryRecord.Kind = .plain,
-             duration: TimeInterval? = nil, date: Date = Date()) -> HistoryRecord? {
+             duration: TimeInterval? = nil, date: Date = Date(), failed: Bool = false) -> HistoryRecord? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let rec = HistoryRecord(date: date, raw: raw, text: trimmed, kind: kind, duration: duration)
+        let rec = HistoryRecord(date: date, raw: raw, text: trimmed, kind: kind, duration: duration, failed: failed)
         records.append(rec)
         records.sort { $0.date > $1.date }
         save()

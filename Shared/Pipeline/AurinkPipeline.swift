@@ -23,12 +23,18 @@ final class AurinkPipeline {
     var onFinal: ((String) -> Void)?
     @ObservationIgnored private var inflight: Task<String, Never>?
 
+    /// True while a keyboard-bridge take is in flight: `KeyboardSessionHost`
+    /// writes the history entry itself (with the raw text) in `publish`, so
+    /// `polish.onRecord` must not write a second one for the same take.
+    var historySuppressed = false
+
     /// Call once per recorder, at the app root.
     func attach(_ recorder: RecorderModel) {
         recorder.onResult = { [weak self] result in
             _ = self?.start(result)
         }
-        polish.onRecord = { record in
+        polish.onRecord = { [weak self] record in
+            guard self?.historySuppressed != true else { return }
             HistoryStore.shared.add(
                 text: record.polished, raw: record.raw, kind: .plain, duration: record.audioDuration
             )

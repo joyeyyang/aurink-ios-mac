@@ -21,7 +21,15 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         self.polish = polish
     }
 
+    var lastTake: (raw: String, duration: TimeInterval) {
+        (recorder.lastResult?.rawText ?? "", recorder.lastResult?.duration ?? 0)
+    }
+
     func startDictation() async throws {
+        // The host writes the history entry for bridge takes (it is the write
+        // that is guaranteed to run), so the normal polish.onRecord path must
+        // not write a second one.
+        AurinkPipeline.shared.historySuppressed = true
         previousOnResult = recorder.onResult
         recorder.onResult = { [weak self] result in
             guard let self else { return }
@@ -64,7 +72,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         throw DictationError(errorDescription: "麥克風沒有啟動,請再按一次")
     }
 
-    func stopDictation() async throws -> String {
+    func stopDictation(reason: String) async throws -> String {
         // The user can hit stop while the engine is still preparing. Dropping the
         // take there left the keyboard spinning forever (nothing ever resumed
         // the continuation), so give preparation a moment to finish first.
@@ -87,7 +95,7 @@ final class RecordingDriverAdapter: DictationSessionDriver {
 
         let text: String = try await withCheckedThrowingContinuation { cont in
             waiter = cont
-            recorder.stop()
+            recorder.stop(reason: reason)
             AurinkBridge.diag("drv.stop", "stop requested")
             // Never leave the keyboard waiting on a take that will not finish
             // (decode stuck, model unloaded underneath us). A backgrounded

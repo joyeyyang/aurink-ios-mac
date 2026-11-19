@@ -23,10 +23,15 @@ struct DictationError: LocalizedError {
 protocol DictationSessionDriver: AnyObject {
     /// Start capturing audio. Throws if the mic is unavailable or permission is missing.
     func startDictation() async throws
-    /// Stop capturing and return the final (polished) text.
-    func stopDictation() async throws -> String
+    /// Stop capturing and return the final (polished) text. `reason` goes to
+    /// the diagnostics log ("" = the user pressed stop, e.g. "app left
+    /// foreground" = the app decided).
+    func stopDictation(reason: String) async throws -> String
     /// Abort without producing text.
     func cancelDictation()
+    /// Raw ASR text and duration of the most recent take, so the host can
+    /// write history (and mark failures) with what was actually said.
+    var lastTake: (raw: String, duration: TimeInterval) { get }
     /// Fires when a take started for the keyboard ended on its own (trailing
     /// silence, duration ceiling) - there is no `.stop` command to answer, so
     /// the host publishes the text before the keyboard ever asks.
@@ -51,6 +56,9 @@ final class KeyboardSessionHost {
     private var activeSession: String = ""
     private var beginning = false
     private var lastHandled: Date = .distantPast
+    /// Text of the last take published for the keyboard, so the app's record
+    /// tab can tell the user to go back and paste. Cleared when a new take starts.
+    private(set) var lastReadyText: String?
 
     init(driver: DictationSessionDriver) {
         self.driver = driver
@@ -184,10 +192,10 @@ final class KeyboardSessionHost {
     /// never reach the keyboard waiting for it.
     var isDrivingSession: Bool { !activeSession.isEmpty }
 
-    func finishActiveSession() {
+    func finishActiveSession(reason: String = "") {
         guard !activeSession.isEmpty else { return }
         let id = activeSession
-        Task { await finish(sessionID: id) }
+        Task { await finish(sessionID: id, reason: reason) }
     }
 
     private func begin(sessionID: String) async {
@@ -213,6 +221,7 @@ final class KeyboardSessionHost {
         beginning = true
         defer { beginning = false }
         activeSession = sessionID
+        lastReadyText = nil
         let started = Date()
         AurinkBridge.writeSnapshot(.init(state: .launching, sessionID: sessionID, startedAt: started))
         AurinkBridge.diag("app.begin", "session=\(sessionID.prefix(8))")
@@ -228,7 +237,7 @@ final class KeyboardSessionHost {
         }
     }
 
-    private func finish(sessionID: String) async {
+    private func finish(sessionID: String, reason: String = "") async {
         guard activeSession == sessionID else {
             AurinkBridge.diag("app.finish", "no such session \(sessionID.prefix(8)) (active=\(activeSession.prefix(8)))")
             return
@@ -236,7 +245,7 @@ final class KeyboardSessionHost {
         refresh?.cancel()
         AurinkBridge.writeSnapshot(.init(state: .processing, sessionID: sessionID))
         do {
-            let text = try await driver.stopDictation()
+            let text = try await driver.stopDictation(reason: reason)
             AurinkBridge.diag("app.rec", "finished chars=\(text.count)")
             activeSession = ""
             publish(text, sessionID: sessionID)
@@ -250,6 +259,13 @@ final class KeyboardSessionHost {
     /// clipboard. The user may never return to the keyboard (or the extension
     /// may have been unloaded), and a paste is the one path that always works.
     private func publish(_ text: String, sessionID: String) {
+        // History first: this is the one write that is guaranteed to happen
+        // while the app is still alive (polish.onRecord may never run when the
+        // app is suspended mid-polish), so it owns the keyboard-flow record.
+        let take = driver.lastTake
+        HistoryStore.shared.add(text: text, raw: take.raw, kind: .plain, duration: take.duration)
+        AurinkPipeline.shared.historySuppressed = false
+        lastReadyText = text
         AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: sessionID, text: text))
         #if os(iOS)
         guard !text.isEmpty else { return }
@@ -263,6 +279,7 @@ final class KeyboardSessionHost {
         refresh?.cancel()
         driver.cancelDictation()
         activeSession = ""
+        AurinkPipeline.shared.historySuppressed = false
         AurinkBridge.writeSnapshot(.init(state: .idle, sessionID: sessionID))
     }
 
@@ -270,6 +287,14 @@ final class KeyboardSessionHost {
         AurinkBridge.diag("app.fail", message)
         refresh?.cancel()
         activeSession = ""
+        AurinkPipeline.shared.historySuppressed = false
+        // A failed take that still heard words is kept as a failed record, so
+        // the raw text is not lost.
+        let take = driver.lastTake
+        if !take.raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            HistoryStore.shared.add(text: take.raw, raw: take.raw, kind: .plain,
+                                    duration: take.duration, failed: true)
+        }
         AurinkBridge.writeSnapshot(.init(state: .failed, sessionID: sessionID, errorMessage: message, errorCode: code))
     }
 

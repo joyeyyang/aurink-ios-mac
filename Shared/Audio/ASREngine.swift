@@ -22,6 +22,10 @@ protocol ASREngine {
     func submit(_ samples: [Float])
     /// The words in the still-open utterance. Cheap enough to poll per chunk.
     func peekPartial() -> String
+    /// Ask the engine to refresh its partial transcript (if it has one). Called
+    /// about once a second from a dedicated queue while recording; must not
+    /// touch the audio path. Default: engines without partials do nothing.
+    func requestPartial()
     /// Closes the stream and returns the whole utterance's transcript.
     func stopAndDecode() throws -> String
     /// Low-confidence segments of the last decode: the places the recogniser
@@ -32,6 +36,8 @@ protocol ASREngine {
 extension ASREngine {
     /// Default for engines with no confidence readout: no candidates.
     var lastCandidates: [String] { [] }
+    /// Default for engines without a live partial: nothing to refresh.
+    func requestPartial() {}
 }
 
 /// Used when no recogniser module is linked into the target.

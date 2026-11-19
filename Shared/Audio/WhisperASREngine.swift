@@ -67,20 +67,57 @@ final class WhisperASREngine: ASREngine {
     }
 
     func start() throws {
-        lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
+        lock.lock(); samples.removeAll(keepingCapacity: true); lastPartial = ""; lock.unlock()
     }
 
     func submit(_ chunk: [Float]) {
         lock.lock(); samples.append(contentsOf: chunk); lock.unlock()
     }
 
-    func peekPartial() -> String { "" }
+    // MARK: live partial (preview only, never inserted into the result)
+
+    /// Seconds of trailing audio fed to a partial decode.
+    private let partialWindow = 12 * 16000
+    /// Minimum seconds between two partial decodes. One small-q5 decode of
+    /// 3 s of audio costs ~0.3-0.8 s of CPU, so at 1.5 s spacing the preview
+    /// eats ~20-50% of one core; raise this (or add a tiny preview-only model)
+    /// if the device heats up.
+    private let partialMinInterval: TimeInterval = 1.5
+    private var lastPartial = ""
+    private var lastPartialAt: Date = .distantPast
+
+    /// Decodes the most recent <=12 s of audio, at most every 1.5 s. Runs on
+    /// the recorder's partial queue; `opLock` serializes against
+    /// `stopAndDecode`, and the samples buffer has its own lock, so the audio
+    /// path is never blocked. `peekPartial()` only reads the cached string.
+    func requestPartial() {
+        lock.lock()
+        let recent = samples.count > partialWindow ? Array(samples.suffix(partialWindow)) : samples
+        lock.unlock()
+        guard recent.count >= 2 * 16000 else { return }   // under 2 s: not worth a decode
+        let now = Date()
+        guard now.timeIntervalSince(lastPartialAt) >= partialMinInterval else { return }
+        lastPartialAt = now
+        opLock.lock()
+        defer { opLock.unlock() }
+        guard ctx != nil else { return }
+        let speech = EnergyGate.trim(recent) ?? recent
+        let piece = EnergyGate.padForModel(speech)
+        let (text, _, _) = decode(piece, prompt: WhisperPrompt.make(keywords: keywords()))
+        let cleaned = ASRPostprocess.finalText(raw: text) ?? text
+        lock.lock(); lastPartial = cleaned; lock.unlock()
+    }
+
+    func peekPartial() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return lastPartial
+    }
 
     func stopAndDecode() throws -> String {
         opLock.lock()
         defer { opLock.unlock() }
         guard ctx != nil else { throw ASREngineError.notInstalled }
-        lock.lock(); let all = samples; samples.removeAll(); lock.unlock()
+        lock.lock(); let all = samples; samples.removeAll(); lastPartial = ""; lock.unlock()
         lastCandidates = []
         // The gate trims silence, it is not a speech detector: if it finds no
         // clear speech but there is enough audio, hand the whole clip to whisper

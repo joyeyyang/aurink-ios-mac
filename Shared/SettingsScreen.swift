@@ -61,6 +61,7 @@ struct SettingsScreen: View {
                     }
                     #endif
                     row("用模型潤飾", "關閉就只用規則潤飾") { InkSwitch(isOn: $settings.polishWithModel) }
+                    row("靜音自動停止", "預設關閉：只在你按停止時結束，說話中途停頓不會切斷") { InkSwitch(isOn: $settings.silenceAutoStop) }
                 }
                 group("關鍵字") {
                     row("關鍵字校正", "由語法與詞性判斷,只在人名/品牌位置替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }

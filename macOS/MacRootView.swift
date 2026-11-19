@@ -86,6 +86,7 @@ enum MacBootstrap {
         KeywordLayer.warmUpInBackground()
         ASREngineFactory.prewarm(models: ModelManager.shared.asrDirectory)
         AurinkPipeline.shared.attach(model)
+        model.applySilenceSettings(SettingsStore.shared)
         MacZeroSwitch.shared.activate(recorder: model)
         // The HUD follows the recorder from here on, so it shows for takes
         // started by the hotkey and by the window alike.

@@ -24,6 +24,7 @@ struct KeyboardSessionView: View {
         switch session.state {
         case .recording: return "說完再按一次,文字落在游標上"
         case .processing: return "整理中⋯"
+        case .ready: return "已複製到剪貼簿 · 回到原本的 App 貼上"
         default: return "輕點麥克風開始說話"
         }
     }

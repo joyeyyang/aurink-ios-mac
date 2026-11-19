@@ -35,13 +35,28 @@ struct HistoryScreen: View {
                         HStack(alignment: .top, spacing: 14) {
                             Text(Self.timeFmt.string(from: item.date)).font(AFont.mono(10)).foregroundStyle(Palette.grey)
                                 .frame(width: 44, alignment: .leading).padding(.top, 3)
-                            (tag(item.kind) + Text(item.text))
-                                .font(AFont.sans(13)).lineSpacing(5).foregroundStyle(Palette.ink)
+                            VStack(alignment: .leading, spacing: 4) {
+                                (tag(item.kind) + Text(item.text))
+                                    .font(AFont.sans(13)).lineSpacing(5).foregroundStyle(Palette.ink)
+                                if item.failed {
+                                    Text("[未完成]").font(AFont.mono(9, .bold)).foregroundStyle(Palette.grey)
+                                }
+                                // The raw ASR text, when it differs (polish off,
+                                // or the take failed): the words are never lost.
+                                if !item.raw.isEmpty, item.raw != item.text {
+                                    Text(item.raw).font(AFont.mono(10)).foregroundStyle(Palette.grey)
+                                        .lineLimit(2)
+                                }
+                            }
                             Spacer(minLength: 0)
                         }
                         .padding(.vertical, 13)
                         .overlay(alignment: .bottom) { InkRule(color: Palette.hairline) }
                         .contextMenu {
+                            Button("複製") { Clipboard.set(item.text) }
+                            if !item.raw.isEmpty, item.raw != item.text {
+                                Button("複製原文") { Clipboard.set(item.raw) }
+                            }
                             Button("刪除", role: .destructive) { store.delete(item.id) }
                         }
                     }

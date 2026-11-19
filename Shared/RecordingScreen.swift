@@ -55,6 +55,17 @@ struct RecordingScreen: View {
                 }
                 .foregroundStyle(model.isRecording || isFailed ? Palette.ink : Palette.grey)
                 .padding(.top, 10)
+                // Live transcript preview (partial decodes, about once a
+                // second). Preview only: the text that gets inserted always
+                // comes from the full decode after stop.
+                if model.isRecording, !model.partialText.isEmpty {
+                    Text(model.partialText)
+                        .font(AFont.sans(12)).lineSpacing(4)
+                        .lineLimit(3).truncationMode(.tail)
+                        .foregroundStyle(Palette.grey)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 10).padding(.horizontal, 6)
+                }
                 // A denied microphone used to be invisible here: the screen just
                 // stayed on 待命 and the tap looked ignored.
                 if case .failed(let message) = model.phase {

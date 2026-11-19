@@ -75,6 +75,7 @@ struct RootView: View {
             if SettingsStore.shared.standby { StandbyAudio.shared.start() }
             #endif
             AurinkPipeline.shared.attach(model)
+            model.applySilenceSettings(SettingsStore.shared)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
                 recorder: model, polish: { raw in
                     // Nothing was recognised: there is nothing to polish, and
@@ -201,7 +202,22 @@ struct RootView: View {
                     // Manual app-open after a keyboard tap: resume the queued take.
                     keyboardHost?.handleQueuedCommandIfAny()
                 }
+            } else if model.isRecording {
+                // Leaving the app mid-take: iOS cuts the microphone and no
+                // .stop will ever arrive from the keyboard, so the take would
+                // hang forever. End it here and publish - never cancel.
+                if let host = keyboardHost, host.isDrivingSession {
+                    host.finishActiveSession(reason: "app left foreground")
+                } else {
+                    model.stop(reason: "app left foreground")
+                }
             }
+        }
+        .onChange(of: SettingsStore.shared.silenceAutoStop) { _, _ in
+            model.applySilenceSettings(SettingsStore.shared)
+        }
+        .onChange(of: SettingsStore.shared.silenceStopSeconds) { _, _ in
+            model.applySilenceSettings(SettingsStore.shared)
         }
         .onOpenURL { url in
             if let pairing = LinkPairing.parse(url) { PhoneLinkClient.shared.connect(pairing) }
@@ -261,6 +277,21 @@ struct RecordTab: View {
     /// elsewhere (the keyboard bridge) do not steal the screen.
     @State private var startedHere = false
 
+    /// Guidance for takes driven by the keyboard. iOS has no API to switch
+    /// back to the previous app programmatically - the status-bar back chevron
+    /// is the only way - so the copy only tells the user what to tap, it never
+    /// promises the app will return by itself.
+    private var recordCaption: String {
+        let driving = keyboardHost?.isDrivingSession == true
+        if model.isRecording {
+            return driving ? "說完按停止 · 再點左上角 ◀ 返回原 App" : "再按一次,自動潤飾"
+        }
+        if keyboardHost?.lastReadyText != nil {
+            return "已複製 · 點左上角 ◀ 返回就貼上"
+        }
+        return "輕點開始說話"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             RecordingScreen(model: model, hint: "", showsInkBand: false)
@@ -294,7 +325,7 @@ struct RecordTab: View {
             .buttonStyle(.plain)
             .accessibilityLabel(model.isRecording ? "停止並潤飾" : "開始錄音")
             .onAppear { ring = true }
-            Text(model.isRecording ? "再按一次,自動潤飾" : "輕點開始說話")
+            Text(recordCaption)
                 .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 12)
             InkRule()
             InkWave(height: 44).padding(.horizontal, 2)

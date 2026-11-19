@@ -70,3 +70,10 @@ protocol RecordingControlling: AnyObject {
     /// Ends the take and throws the audio away. No result is delivered.
     func cancel()
 }
+
+extension RecordingControlling {
+    /// Ends the take, with a reason for the diagnostics log ("" = the user
+    /// pressed stop; anything else is the app deciding, e.g. "app left
+    /// foreground"). Default: plain `stop()`.
+    func stop(reason: String) { stop() }
+}

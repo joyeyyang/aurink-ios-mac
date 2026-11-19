@@ -38,15 +38,24 @@ final class RecorderModel {
 
     // MARK: knobs (slice E binds these into settings)
 
-    /// Auto-stop after `silenceTimeout` of quiet once `minSpeech` was said.
-    /// See SilenceMonitor for why the defaults are generous.
-    var silenceStopEnabled = true
-    var silenceTimeout: TimeInterval = 1.5
+    /// Auto-stop after `silenceStopSeconds` of quiet once `minSpeech` was said.
+    /// DEFAULT OFF: a take ends only when the user presses stop (Typeless-style);
+    /// a pause to think must never cut it. SettingsStore injects the values.
+    /// See SilenceMonitor for why the enabled defaults are generous.
+    var silenceStopEnabled = false
+    var silenceStopSeconds: TimeInterval = 6
     var minSpeech: TimeInterval = 0.4
     /// Hard ceiling on one take, whatever the speech looks like.
     var maxDuration: TimeInterval = 120
     /// Keep each take on disk as a 16 kHz WAV.
     var spoolToDisk = true
+
+    /// Mirrors the silence settings into the knobs above. Call at launch and
+    /// whenever the settings change (both call sites own a RecorderModel).
+    func applySilenceSettings(_ s: SettingsStore) {
+        silenceStopEnabled = s.silenceAutoStop
+        silenceStopSeconds = TimeInterval(max(3, min(15, s.silenceStopSeconds)))
+    }
 
     // MARK: internals
 
@@ -57,6 +66,9 @@ final class RecorderModel {
     @ObservationIgnored private var engineChoice: ASREngineChoice
     @ObservationIgnored private let modelsDirectory: URL?
     @ObservationIgnored private let work = DispatchQueue(label: "app.aurink.audio", qos: .userInitiated)
+    /// Separate queue for partial decodes: they cost hundreds of ms of CPU and
+    /// must never block the audio queue that feeds `submit`/`peekPartial`.
+    @ObservationIgnored private let partialQueue = DispatchQueue(label: "app.aurink.partial", qos: .utility)
     @ObservationIgnored private var mic: MicCapture?
     @ObservationIgnored private var spool: AudioSpool?
     @ObservationIgnored private var ticker: Task<Void, Never>?
@@ -219,7 +231,7 @@ final class RecorderModel {
         startedAt = Date()
         elapsed = 0
         silence.reset()
-        silence.timeout = silenceTimeout
+        silence.timeout = silenceStopSeconds
         silence.minSpeech = minSpeech
         if spoolToDisk {
             spool = try? AudioSpool()
@@ -255,6 +267,11 @@ final class RecorderModel {
                 if ticks % 10 == 0 {
                     // Once a second: proof the input tap is (or is not) feeding us.
                     AurinkBridge.diag("rec.frames", "t=\(Int(self.elapsed))s frames=\(self.mic?.capturedFrames ?? -1)")
+                    // And ask the engine for a fresh live transcript. The decode
+                    // itself runs off the audio queue, so speech capture is not
+                    // starved; `peekPartial()` stays O(1) on the audio queue.
+                    let eng = engine
+                    self.partialQueue.async { eng.requestPartial() }
                 }
                 // Wall clock, not an accumulator. `Task.sleep` only guarantees
                 // "at least", so adding 0.1 per wake-up made the clock fall
@@ -292,7 +309,7 @@ final class RecorderModel {
         peakLevel = max(peakLevel, l)
         guard phase == .recording, silenceStopEnabled else { return }
         if silence.ingest(level: l) {
-            stop(reason: "靜音 \(silenceTimeout) 秒自動停止")
+            stop(reason: "靜音 \(Int(silenceStopSeconds)) 秒自動停止")
         }
     }
 
