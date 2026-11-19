@@ -148,6 +148,9 @@ struct RootView: View {
                     let pipeline = AurinkPipeline.shared.polish
                     await pipeline.polish(raw: probe)
                     let result = pipeline.result
+                    let kw = KeywordLayer.texts
+                    let explain = KeywordLayer.explain(probe, keywords: kw,
+                                                       automaticPhonetic: SettingsStore.shared.keywordAutoPhonetic)
                     let report = """
                     AURINK_POLISH_PROBE_BEGIN
                     phase=\(String(describing: pipeline.phase))
@@ -156,6 +159,9 @@ struct RootView: View {
                     caveat=\(result?.caveat ?? "nil")
                     text=\(result?.text ?? "")
                     timings=\(pipeline.timings.summary)
+                    keywords=\(kw.joined(separator: "、"))
+                    kwchanges=\(pipeline.keywordChanges.map { "\($0.original)->\($0.keyword)[\($0.source)]" }.joined(separator: "、"))
+                    kwexplain=\(explain.joined(separator: " ;; "))
                     AURINK_POLISH_PROBE_END
                     """
                     print(report)

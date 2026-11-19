@@ -22,7 +22,11 @@ final class SettingsStore {
     /// Layer 1: pinyin post-correction of the ASR text with the keyword list.
     var keywordCorrection: Bool { didSet { defaults.set(keywordCorrection, forKey: "keywordCorrection") } }
     /// Layer 2: matching keywords are given to the polish model as hints, then checked.
+    /// Kept for migration only - keywords are no longer injected into the prompt.
     var keywordInjection: Bool { didSet { defaults.set(keywordInjection, forKey: "keywordInjection") } }
+    /// Near-hit phonetic candidates reach the usage classifier. The classifier
+    /// (syntax + POS table + MOE headwords), not the raw score, authorises a
+    /// rewrite, so this can safely default to on.
     var keywordAutoPhonetic: Bool { didSet { defaults.set(keywordAutoPhonetic, forKey: "keywordAutoPhonetic") } }
     /// Layer 3: the on-device polish model itself (off = rules only).
     var polishWithModel: Bool { didSet { defaults.set(polishWithModel, forKey: "polishWithModel") } }
@@ -60,7 +64,7 @@ final class SettingsStore {
         onboardingDone = defaults.bool(forKey: "onboardingDone")
         keywordCorrection = defaults.object(forKey: "keywordCorrection") == nil ? true : defaults.bool(forKey: "keywordCorrection")
         keywordInjection = defaults.object(forKey: "keywordInjection") == nil ? true : defaults.bool(forKey: "keywordInjection")
-        keywordAutoPhonetic = defaults.bool(forKey: "keywordAutoPhonetic")
+        keywordAutoPhonetic = defaults.object(forKey: "keywordAutoPhonetic") == nil ? true : defaults.bool(forKey: "keywordAutoPhonetic")
         meetingSystemAudio = defaults.bool(forKey: "meetingSystemAudio")
         meetingDiarization = defaults.object(forKey: "meetingDiarization") as? Bool ?? true
         polishWithModel = defaults.object(forKey: "polishWithModel") == nil ? true : defaults.bool(forKey: "polishWithModel")

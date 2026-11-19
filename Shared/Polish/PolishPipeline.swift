@@ -184,19 +184,13 @@ final class PolishModel {
         lastMode = mode
         let settings = SettingsStore.shared
         let keywords = KeywordLayer.texts
-        var hint = keywordsHint
-        var injecting = false
-        if settings.keywordInjection, !keywords.isEmpty, case .refine = mode {
-            let t0 = Date()
-            let gated = KeywordInjector.gate(text: text, keywords: keywords)
-            timings.gateMs = Date().timeIntervalSince(t0) * 1000
-            if !gated.isEmpty {
-                hint = KeywordInjector.promptLine(gated)
-                injecting = true
-            }
-        }
+        // Keywords are no longer put into the model prompt: the 2B model only
+        // copied worked pairs, it never judged meaning, so the prompt hint did
+        // more harm than good. Classification happens before polish, in
+        // KeywordLayer.correct; the post-check below is the only model-side
+        // guard that remains.
         let request = PolishRequest(
-            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: hint
+            text: text, mode: mode, audioDuration: audioDuration, keywordsHint: ""
         )
         // Model path comes from ModelManager (the catalog the downloader uses);
         // the locator falls back to the selected catalog spec on disk.
@@ -225,9 +219,10 @@ final class PolishModel {
                         : "尚未下載潤飾模型，只做基本整理（不會改寫句子）"
                 }
             }
-            if injecting, !result.usedFallback {
+            if !keywords.isEmpty, case .refine = mode, !result.usedFallback {
                 let t1 = Date()
-                let check = KeywordPostCheck.verify(input: text, output: result.text, keywords: keywords)
+                let check = KeywordPostCheck.verify(input: text, output: result.text, keywords: keywords,
+                                                    automaticPhonetic: settings.keywordAutoPhonetic)
                 timings.checkMs = Date().timeIntervalSince(t1) * 1000
                 if check.rejected {
                     var fb = try await fallback.polish(PolishRequest(text: text, mode: mode, audioDuration: audioDuration))

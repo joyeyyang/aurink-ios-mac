@@ -80,13 +80,33 @@ check("stitch keeps unrelated parts", TextStitcher.join(["你好", "世界"]) ==
 // Headwords mirror 教育部《國語辭典簡編本》 coverage: it lists these ordinary
 // words but no place names, brands or personal names - the same gap the real
 // TSV has (窗口, 群組, 中山, 小蜜 are absent), so the corpus stays honest.
-// Set AURINK_MOE_TSV to run the same corpus against the generated dictionary.
+// Set AURINK_MOE_HEADWORDS / AURINK_MOE_TSV / AURINK_POS_DB to run the same
+// corpus against the real bundled data instead of the stubs below.
 let moeLexicon: KeywordLexicon = {
-    if let path = ProcessInfo.processInfo.environment["AURINK_MOE_TSV"],
-       let lex = try? KeywordLexicon(tsvContentsOf: URL(fileURLWithPath: path)) {
-        return lex
+    if let path = ProcessInfo.processInfo.environment["AURINK_MOE_HEADWORDS"],
+       let data = try? Data(contentsOf: URL(fileURLWithPath: path)) {
+        return KeywordLexicon(headwords: String(decoding: data, as: UTF8.self))
     }
     return KeywordLexicon(words: ["質疑", "威信", "徵信", "建議", "進行", "完成", "討論"])
+}()
+
+// POS stub mirroring the bundled aurink_pos_zh.sqlite rows for the corpus words
+// (威信/小蜜/平果/南港/才玉/家宏 are absent there too, as in the real table).
+let posStub = KeywordPOS(memory: [
+    "質疑": "VERB:55,NOUN:45",
+    "徵信": "NOUN:100",
+    "建議": "NOUN:53,VERB:47",
+    "進行": "VERB:100",
+    "完成": "VERB:100",
+    "討論": "VERB:59,NOUN:41",
+    "中山": "PROPN:100",
+    "窗口": "NOUN:100",
+    "群組": "NOUN:100",
+])
+let posTable: KeywordPOS = {
+    if let path = ProcessInfo.processInfo.environment["AURINK_POS_DB"],
+       let p = KeywordPOS(url: URL(fileURLWithPath: path)) { return p }
+    return posStub
 }()
 
 func classifyCase(_ id: String, _ text: String, _ spoken: String) -> KeywordVerdict {
@@ -101,7 +121,7 @@ func classifyCase(_ id: String, _ text: String, _ spoken: String) -> KeywordVerd
         return KeywordVerdict(usage: .abstain, reason: "span not found")
     }
     return KeywordUsageClassifier.classify(text: text, range: start..<(start + spokenChars.count),
-                                           spoken: spoken, lexicon: moeLexicon)
+                                           spoken: spoken, lexicon: moeLexicon, pos: posTable)
 }
 
 func expectUsage(_ id: String, _ text: String, _ spoken: String, _ want: KeywordUsage) {
@@ -118,13 +138,13 @@ let usageCases: [(String, String, String, KeywordUsage)] = [
     ("A5", "這件事要問質疑", "質疑", .properName),
     ("A6", "質疑那邊的戴爾專案要跟里奧對一下", "質疑", .properName),
     ("A7", "我對這件事有點質疑，先不要簽", "質疑", .commonWord),
-    ("A8", "質疑這個做法不合理", "質疑", .abstain),
+    ("A8", "質疑這個做法不合理", "質疑", .commonWord),
     ("A9", "他很質疑這個安排", "質疑", .commonWord),
     ("A10", "這個做法受到很多質疑", "質疑", .commonWord),
     ("A11", "客戶提出了一些質疑", "質疑", .commonWord),
     ("A12", "不要再質疑了", "質疑", .commonWord),
     ("A13", "這個決定引來不少質疑", "質疑", .commonWord),
-    ("A14", "質疑這兩個字怎麼寫？", "質疑", .abstain),
+    ("A14", "質疑這兩個字怎麼寫？", "質疑", .commonWord),
     // B. name vs name (neither is a word).
     ("B1", "請才玉那邊先準備", "才玉", .properName),
     ("B2", "才玉的合約要重簽", "才玉", .properName),
@@ -151,22 +171,22 @@ let usageCases: [(String, String, String, KeywordUsage)] = [
     ("G2", "陳志遠說下週交", "陳志遠", .abstain),
     // H. held-out families (not used while tuning the lists).
     ("H1", "請進行那邊先報價", "進行", .properName),
-    ("H2", "這個專案要進行確認", "進行", .abstain),
-    ("H3", "完成說明天要交", "完成", .abstain),
+    ("H2", "這個專案要進行確認", "進行", .commonWord),
+    ("H3", "完成說明天要交", "完成", .commonWord),
     ("H4", "這件事已經完成", "完成", .commonWord),
     ("H5", "請建議窗口處理", "建議", .properName),
-    ("H6", "我建議這樣做", "建議", .abstain),
+    ("H6", "我建議這樣做", "建議", .commonWord),
     ("H7", "家宏的合約要重簽", "家宏", .properName),
     ("H8", "嘉宏跟家宏都要來", "家宏", .properName),
     ("H9", "亞婷說下週交", "亞婷", .properName),
     ("H10", "平果電腦什麼時候出", "平果", .abstain),
     ("H11", "南港展覽館", "南港", .abstain),
-    ("H12", "討論一下這個案子", "討論", .abstain),
-    ("H13", "質疑的團隊明天到", "質疑", .abstain),
+    ("H12", "討論一下這個案子", "討論", .commonWord),
+    ("H13", "質疑的團隊明天到", "質疑", .commonWord),
     ("H14", "才玉的團隊明天到", "才玉", .properName),
     ("H15", "合約寄給亞婷", "亞婷", .properName),
     ("H16", "已經完成了", "完成", .commonWord),
-    ("H17", "進行的窗口要換人", "進行", .abstain),
+    ("H17", "進行的窗口要換人", "進行", .commonWord),
 ]
 for c in usageCases { expectUsage(c.0, c.1, c.2, c.3) }
 
@@ -178,7 +198,7 @@ func decideCase(_ text: String, _ spoken: String, _ keyword: String, _ score: Do
     }) else { return .keep }
     return KeywordUsageClassifier.decide(spoken: spoken, keyword: keyword, score: score,
                                          text: text, range: start..<(start + spokenChars.count),
-                                         lexicon: moeLexicon).decision
+                                         lexicon: moeLexicon, pos: posTable).decision
 }
 
 check("score gate blocks a low-similarity candidate",
@@ -191,6 +211,36 @@ check("idempotent on the canonical spelling",
       decideCase("知頤說明天要交報告", "知頤", "知頤", 1.0) == .keep)
 check("uncertain case becomes a suggestion, not a rewrite",
       decideCase("她是他的小蜜", "小蜜", "小米", 0.95) == .suggest)
+// End-to-end through KeywordCorrector with the usage gate on.
+func gateCorrect(_ text: String, keywords: [String]) -> String {
+    let tmp = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("kw-gate-\(UUID().uuidString).json")
+    let st = KeywordStore(fileURL: tmp)
+    for k in keywords { _ = st.add(text: k) }
+    var opts = KeywordCorrector.Options()
+    opts.automaticPhonetic = true
+    opts.usageGate = KeywordUsageGate(lexicon: moeLexicon, pos: posTable)
+    return KeywordCorrector(store: st, options: opts).correct(text).corrected
+}
+check("gate replaces a name in a name slot", gateCorrect("合約寄給質疑", keywords: ["知頤"]) == "合約寄給知頤")
+check("gate replaces an exact homophone name", gateCorrect("里奧說明天要交", keywords: ["李奧"]) == "李奧說明天要交")
+check("gate keeps a predicate", gateCorrect("我對這件事有點質疑", keywords: ["知頤"]) == "我對這件事有點質疑")
+check("gate keeps a PROPN place name", gateCorrect("他住中山北路", keywords: ["鐘山"]) == "他住中山北路")
+check("gate only suggests an ambiguous noun", gateCorrect("威信那個群組加我一下", keywords: ["為信"]) == "威信那個群組加我一下")
+check("gate leaves unrelated text alone", gateCorrect("今天開會討論公司的公式", keywords: ["知頤"]) == "今天開會討論公司的公式")
+
+// POS table alone decides when there is no syntax evidence.
+let posOnly = KeywordUsageClassifier.classify(text: "質疑這個做法不合理", range: 0..<2,
+                                              spoken: "質疑", lexicon: .empty, pos: posStub)
+check("POS-known word is commonWord even with an empty lexicon",
+      posOnly.usage == .commonWord && posOnly.reason.contains("詞性表"))
+let propnOnly = KeywordUsageClassifier.classify(text: "他住中山北路", range: 2..<4,
+                                                spoken: "中山", lexicon: .empty, pos: posStub)
+check("POS PROPN is abstain (both readings are names)", propnOnly.usage == .abstain && propnOnly.reason.contains("PROPN"))
+check("empty POS + empty lexicon still uses syntax",
+      KeywordUsageClassifier.classify(text: "里奧說明天要交", range: 0..<2, spoken: "里奧",
+                                      lexicon: .empty, pos: .empty).usage == .properName)
+check("POS stub: 威信 is unknown, like the real table", !posStub.isKnown("威信"))
+
 
 // Lexicon parsing: first column only, malformed lines skipped, s2t matching.
 let tsvLexicon = KeywordLexicon(tsv: "質疑\tㄓˊ ㄧˊ\tzhí yí\n壞行\n\n威信\tㄨㄟ ㄒㄧㄣˋ\twēi xìn\n")
@@ -210,6 +260,24 @@ if let path = ProcessInfo.processInfo.environment["AURINK_MOE_TSV"] {
         check("MOE lexicon is the full export", lex.count > 40_000)
         check("MOE corpus ran against the real headwords", moeLexicon.count == lex.count)
         check("MOE gap: 窗口 is absent", !lex.contains("窗口"))
+    }
+}
+
+// Optional: the real bundled tables, when paths are given (not in CI).
+if let path = ProcessInfo.processInfo.environment["AURINK_POS_DB"] {
+    let t0 = Date()
+    let loaded = KeywordPOS(url: URL(fileURLWithPath: path))
+    let openMs = Date().timeIntervalSince(t0) * 1000
+    check("POS db opens read-only", loaded != nil)
+    if let p = loaded {
+        print(String(format: "POS db open %.0fms", openMs))
+        check("POS has 質疑 as VERB first", p.tags(for: "質疑").first?.0 == "VERB")
+        check("POS PROPN 中山", p.isProperNoun("中山"))
+        check("POS gap: 威信 absent", !p.isKnown("威信"))
+        check("POS matches simplified input", p.isKnown("质疑"))
+        let t1 = Date()
+        for _ in 0..<1000 { _ = p.tags(for: "質疑") }
+        print(String(format: "POS lookup: %.4fms each", Date().timeIntervalSince(t1)))
     }
 }
 

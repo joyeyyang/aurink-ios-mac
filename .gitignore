@@ -15,3 +15,6 @@ Vendor/SherpaOnnxC/c-api.h
 
 # 教育部《國語辭典簡編本》原始匯出（7 MB）；用 scripts/moe-lexicon.py 重新產生，見 Vendor/moe-concised/README.md
 dict_concised_*.xlsx
+
+# 原始交付包 aurink_pos_tables.zip（含 sqlite+tsv+README+LICENSES），見 Vendor/aurink-pos/
+aurink_pos_tables.zip

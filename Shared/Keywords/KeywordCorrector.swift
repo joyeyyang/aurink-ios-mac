@@ -34,6 +34,11 @@ final class KeywordCorrector: KeywordCorrecting {
         var thresholdTight = 0.11      // high-risk keywords, learned errors
         /// Best candidate must beat the runner-up for the same span by this.
         var ambiguityMargin = 0.10
+        /// When set, pinyin candidates are decided by KeywordUsageClassifier
+        /// (syntax + POS table + headword lexicon) instead of the static guard
+        /// lexicon. `automaticPhonetic` still narrows which candidates reach
+        /// the gate: off = exact homophones only, on = all within threshold.
+        var usageGate: KeywordUsageGate?
     }
 
     let store: KeywordStore
@@ -84,6 +89,34 @@ final class KeywordCorrector: KeywordCorrecting {
                     keywordID: c.keywordID, reason: .ambiguous))
                 continue
             }
+            // Usage gate: the classifier is the only authority for phonetic
+            // rewrites. Sound-alike score alone never replaces text.
+            if let gate = options.usageGate, c.rule == .pinyin {
+                if !options.automaticPhonetic && c.cost > 0.0001 {
+                    suppressed.append(SuppressedCandidate(
+                        range: c.start..<c.end, original: c.window, suggested: c.replacement,
+                        keywordID: c.keywordID, reason: .needsReview,
+                        detail: String(format: "音近 cost=%.3f，未開音近自動替換", c.cost)))
+                    continue
+                }
+                let v = KeywordUsageClassifier.classify(
+                    text: text, range: c.start..<c.end, spoken: c.window,
+                    lexicon: gate.lexicon, pos: gate.pos)
+                switch v.usage {
+                case .properName:
+                    chosen.append(c)
+                    for i in c.start..<c.end { used[i] = true }
+                case .commonWord:
+                    suppressed.append(SuppressedCandidate(
+                        range: c.start..<c.end, original: c.window, suggested: c.replacement,
+                        keywordID: c.keywordID, reason: .commonWord, detail: v.reason))
+                case .abstain:
+                    suppressed.append(SuppressedCandidate(
+                        range: c.start..<c.end, original: c.window, suggested: c.replacement,
+                        keywordID: c.keywordID, reason: .needsReview, detail: v.reason))
+                }
+                continue
+            }
             // Guard lexicon: never overwrite a common valid word.
             if KeywordGuardLexicon.commonWords.contains(ChineseNormalize.toTraditional(c.window)) ||
                KeywordGuardLexicon.commonEnglish.contains(c.window.lowercased()) {
@@ -125,6 +158,30 @@ final class KeywordCorrector: KeywordCorrecting {
         return KeywordCorrection(
             original: text, corrected: String(out),
             spans: spans, suppressed: suppressed)
+    }
+
+    // MARK: - Diagnostics
+
+    /// One line per phonetic candidate: what was heard, what it would become,
+    /// the match cost, the classifier verdict, and the action it would take.
+    /// Used by `-aurinkPolishProbe`.
+    func explain(_ text: String) -> [String] {
+        guard let gate = options.usageGate else { return [] }
+        let chars = Array(text)
+        var lines: [String] = []
+        for c in collectCandidates(chars) where c.rule == .pinyin {
+            let v = KeywordUsageClassifier.classify(
+                text: text, range: c.start..<c.end, spoken: c.window,
+                lexicon: gate.lexicon, pos: gate.pos)
+            let action: String
+            switch v.usage {
+            case .properName: action = "replace"
+            case .commonWord: action = "keep"
+            case .abstain: action = "suggest"
+            }
+            lines.append("\(c.window) -> \(c.replacement) | cost=\(String(format: "%.3f", c.cost)) | \(v.usage.rawValue)（\(v.reason)）| \(action)")
+        }
+        return lines
     }
 
     // MARK: - Candidate collection

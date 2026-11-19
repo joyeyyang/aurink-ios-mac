@@ -59,6 +59,48 @@ enum KeywordLayer {
     /// The store is the single source of truth: enabled keywords only.
     static var texts: [String] { store.entries.filter { $0.isEnabled }.map { $0.text } }
 
+    // MARK: - Usage data (app targets only)
+
+    /// 教育部《國語辭典簡編本》詞目白名單（`iOS/Resources/moe_headwords.txt`）。
+    /// 放在 iOS/、macOS/ 底下，所以鍵盤擴充拿不到，拿到的是 `.empty`。
+    static let lexicon: KeywordLexicon = {
+        guard let url = Bundle.main.url(forResource: "moe_headwords", withExtension: "txt"),
+              let data = try? Data(contentsOf: url) else { return .empty }
+        return KeywordLexicon(headwords: String(decoding: data, as: UTF8.self))
+    }()
+
+    /// 詞性機率查表（`iOS/Resources/aurink_pos_zh.sqlite`），唯讀開啟。
+    static let pos: KeywordPOS = {
+        guard let url = Bundle.main.url(forResource: "aurink_pos_zh", withExtension: "sqlite"),
+              let pos = KeywordPOS(url: url) else { return .empty }
+        return pos
+    }()
+
+    /// The classifier data. When this is usable, pinyin candidates are decided
+    /// by `KeywordUsageClassifier`; otherwise the corrector falls back to the
+    /// static guard lexicon.
+    static let usageGate = KeywordUsageGate(lexicon: lexicon, pos: pos)
+
+    static func correctorOptions(automaticPhonetic: Bool) -> KeywordCorrector.Options {
+        var o = KeywordCorrector.Options()
+        o.automaticPhonetic = automaticPhonetic
+        if usageGate.isUsable { o.usageGate = usageGate }
+        return o
+    }
+
+    /// Diagnostic: one line per phonetic candidate (heard -> keyword, cost,
+    /// classifier verdict, action). `-aurinkPolishProbe` prints these.
+    static func explain(_ text: String, keywords: [String],
+                        store: KeywordStore = KeywordLayer.store,
+                        automaticPhonetic: Bool = true) -> [String] {
+        let opts = correctorOptions(automaticPhonetic: automaticPhonetic)
+        let wanted = Set(keywords)
+        return KeywordCorrector(store: store, options: opts).explain(text).filter { line in
+            guard let arrow = line.range(of: " -> "), let bar = line.range(of: " | ") else { return false }
+            return wanted.contains(String(line[arrow.upperBound..<bar.lowerBound]))
+        }
+    }
+
     /// Pays the one-off setup cost off the main thread.
     ///
     /// `correct()` runs on the main actor as the first step of every take, and it
@@ -76,6 +118,10 @@ enum KeywordLayer {
         // Touch a few characters that need the full table: a polyphone, a
         // Taiwan reading, and the guard lexicon's first word.
         for ch in "聽重垃公司" { _ = PinyinTable.readings(of: ch) }
+        // Open the POS database and load the headword whitelist so the first
+        // dictation does not pay for it.
+        _ = lexicon.contains("質疑")
+        _ = pos.tags(for: "中山")
     }
 
     /// Fire-and-forget form for the launch path.
@@ -95,6 +141,7 @@ enum KeywordLayer {
                         automaticPhonetic: Bool = false) -> (text: String, changes: [KeywordChange]) {
         var opts = KeywordCorrector.Options()
         opts.automaticPhonetic = automaticPhonetic
+        if usageGate.isUsable { opts.usageGate = usageGate }
         let r = KeywordCorrector(store: store, options: opts).correct(text)
         let changes = r.spans.map {
             KeywordChange(original: $0.original, keyword: $0.replacement, source: $0.rule.rawValue)
@@ -107,20 +154,23 @@ enum KeywordLayer {
     nonisolated(unsafe) private static var cache: (key: String, result: KeywordCorrection)?
 
     /// One corrector run per text and store state (the gate and post-check share it).
-    private static func analysis(of text: String, store: KeywordStore) -> KeywordCorrection {
-        let sig = store.entries.map { "\($0.text)|\($0.isEnabled)|\($0.aliases.count)|\($0.learnedErrors.count)" }.joined(separator: ";")
+    private static func analysis(of text: String, store: KeywordStore,
+                                 automaticPhonetic: Bool = false) -> KeywordCorrection {
+        let sig = store.entries.map { "\($0.text)|\($0.isEnabled)|\($0.aliases.count)|\($0.learnedErrors.count)" }.joined(separator: ";") + "|auto=" + String(automaticPhonetic)
         let key = text + "\u{1}" + sig
         if let c = cache, c.key == key { return c.result }
         var opts = KeywordCorrector.Options()
-        opts.automaticPhonetic = false
+        opts.automaticPhonetic = automaticPhonetic
+        if usageGate.isUsable { opts.usageGate = usageGate }
         let r = KeywordCorrector(store: store, options: opts).correct(text)
         cache = (key, r)
         return r
     }
 
     static func spots(in text: String, keyword: String,
-                      store: KeywordStore = KeywordLayer.store) -> [String] {
-        let r = analysis(of: text, store: store)
+                      store: KeywordStore = KeywordLayer.store,
+                      automaticPhonetic: Bool = false) -> [String] {
+        let r = analysis(of: text, store: store, automaticPhonetic: automaticPhonetic)
         var out = r.spans.filter { $0.replacement == keyword }.map { $0.original }
         out += r.suppressed.filter { $0.suggested == keyword && $0.reason != .commonWord }.map { $0.original }
         return out
@@ -169,12 +219,13 @@ enum KeywordPostCheck {
     /// Layer 2b. For every listed keyword: the output may contain it at most as often as the input
     /// did, plus once per spot where the gate allowed a swap. An extra occurrence is reverted to
     /// what was said; if it cannot be reverted, the whole model output is rejected.
-    static func verify(input: String, output: String, keywords: [String]) -> KeywordCheckResult {
+    static func verify(input: String, output: String, keywords: [String],
+                       automaticPhonetic: Bool = false) -> KeywordCheckResult {
         var text = output
         var changes: [KeywordChange] = []
         for k in keywords {
             let inCount = occurrences(of: k, in: input)
-            let allowed = KeywordLayer.spots(in: input, keyword: k).map { KeywordSpot(original: $0) }
+            let allowed = KeywordLayer.spots(in: input, keyword: k, automaticPhonetic: automaticPhonetic).map { KeywordSpot(original: $0) }
             var outCount = occurrences(of: k, in: text)
             let budget = inCount + allowed.count
             if outCount <= budget {

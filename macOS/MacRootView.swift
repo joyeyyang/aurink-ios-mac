@@ -113,6 +113,9 @@ enum MacBootstrap {
                 for pass in 1...passes {
                     await pipeline.polish(raw: probe)
                     let result = pipeline.result
+                    let kw = KeywordLayer.texts
+                    let explain = KeywordLayer.explain(probe, keywords: kw,
+                                                       automaticPhonetic: SettingsStore.shared.keywordAutoPhonetic)
                     lines.append("""
                     #pass \(pass)
                     phase=\(String(describing: pipeline.phase))
@@ -121,6 +124,9 @@ enum MacBootstrap {
                     caveat=\(result?.caveat ?? "nil")
                     text=\(result?.text ?? "")
                     timings=\(pipeline.timings.summary)
+                    keywords=\(kw.joined(separator: "、"))
+                    kwchanges=\(pipeline.keywordChanges.map { "\($0.original)->\($0.keyword)[\($0.source)]" }.joined(separator: "、"))
+                    kwexplain=\(explain.joined(separator: " ;; "))
                     """)
                 }
                 print("AURINK_POLISH_PROBE_BEGIN\n\(lines.joined(separator: "\n"))\nAURINK_POLISH_PROBE_END")

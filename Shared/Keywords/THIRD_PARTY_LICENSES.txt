@@ -105,3 +105,44 @@ Vendor/moe-concised/USAGE-CC-BY-ND-3.0-TW.txt and reproduced below.
 其有下列情形之一者，教育部得隨時停止提供《國語辭典簡編本》資料與素材，民眾不得向教育部請求任何賠償或補償，教育部亦不負任何賠償或補償之責任：
 (一) 因政策變更或其他正當事由，致教育部認為繼續提供資料供民眾使用，已不符合公共利益之要求。
 (二) 教育部公開之資料與素材有侵害第三人智慧財產權、隱私權或其他權利之疑慮。
+
+--------------------------------------------------------------------------------
+Aurink 詞性機率查表 aurink_pos_zh.sqlite (POS probability lookup table)
+--------------------------------------------------------------------------------
+
+Bundled verbatim in the app as iOS/Resources/aurink_pos_zh.sqlite and
+macOS/Resources/aurink_pos_zh.sqlite (60,000 entries).
+
+Released as a whole under Creative Commons Attribution-ShareAlike 4.0
+(CC BY-SA 4.0), because it contains derived statistics from Universal
+Dependencies treebanks. Full notice: Vendor/aurink-pos/LICENSES.md.
+
+https://creativecommons.org/licenses/by-sa/4.0/legalcode
+
+Sources (attribution for the About screen):
+- Universal Dependencies: UD Chinese-GSD, UD Chinese-HK, UD English-EWT
+  (https://universaldependencies.org/, CC BY-SA 4.0)
+- 教育部重編國語辭典修訂本 via moedict (https://github.com/g0v/moedict-data,
+  CC BY-ND 3.0 TW)
+- jieba 結巴斷詞 (https://github.com/fxsjy/jieba, MIT License,
+  Copyright (c) 2013 Sun Junyi)
+- Moby Part-of-Speech (Grady Ward, public domain)
+
+The table is distributed unmodified; if it is ever modified, the modified
+table must also be released under CC BY-SA 4.0.
+
+--------------------------------------------------------------------------------
+教育部《國語辭典簡編本》詞目白名單 moe_headwords.txt
+--------------------------------------------------------------------------------
+
+App bundles iOS/Resources/moe_headwords.txt and macOS/Resources/moe_headwords.txt:
+the headword column of 教育部《國語辭典簡編本》 (44,446 entries, sorted, one per
+line), produced by scripts/moe-lexicon.py --headwords-only. This is a field
+selection, not a modification of any entry.
+
+中華民國教育部（Ministry of Education, R.O.C.）。《國語辭典簡編本》
+（版本編號：2014_20260929）網址：http://dict.concised.moe.edu.tw/
+
+Licensed under 創用CC－姓名標示－禁止改作 3.0 臺灣 (CC BY-ND 3.0 TW);
+the full usage notice is reproduced above in this file and kept at
+Vendor/moe-concised/USAGE-CC-BY-ND-3.0-TW.txt.

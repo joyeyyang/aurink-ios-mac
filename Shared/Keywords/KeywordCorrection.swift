@@ -42,6 +42,9 @@ struct SuppressedCandidate: Equatable, Sendable {
     var suggested: String
     var keywordID: UUID
     var reason: SuppressionReason
+    /// Human-readable why (classifier verdict, score, ...). Diagnostics and
+    /// the result screen's suggestion list; empty for legacy suppressions.
+    var detail: String = ""
 }
 
 /// Result of one correction pass: the new text plus everything the corrector

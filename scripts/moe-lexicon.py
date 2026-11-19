@@ -7,9 +7,13 @@
 
 用法：
    python3 scripts/moe-lexicon.py dict_concised_2014_20260929.xlsx build/moe/moe_concised.tsv
+   python3 scripts/moe-lexicon.py dict_concised_2014_20260929.xlsx build/moe/moe_headwords.txt --headwords-only
 
 輸出（UTF-8、Tab 分隔、無表頭、依詞目排序）：
    字詞名 \t 注音一式 \t 漢語拼音
+
+`--headwords-only` 只輸出詞目一欄（每行一個、排序），給 App當「已知為詞」的白名單。
+兩種輸出都只是取欄位與排序，不更動任何條目內容。
 
 只依賴 Python 標準函式庫（zipfile + ElementTree），不需 openpyxl。
 """
@@ -55,10 +59,12 @@ def clean(value):
 
 
 def main():
-    if len(sys.argv) != 3:
+    args = [a for a in sys.argv[1:] if a != "--headwords-only"]
+    headwords_only = "--headwords-only" in sys.argv[1:]
+    if len(args) != 2:
         print(__doc__)
         return 1
-    src, dst = sys.argv[1], sys.argv[2]
+    src, dst = args
 
     with zipfile.ZipFile(src) as z:
         ss = shared_strings(z)
@@ -77,8 +83,11 @@ def main():
     os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
     with open(dst, "w", encoding="utf-8") as f:
         for word in sorted(entries):
-            bpmf, pinyin = entries[word]
-            f.write(f"{word}\t{bpmf}\t{pinyin}\n")
+            if headwords_only:
+                f.write(word + "\n")
+            else:
+                bpmf, pinyin = entries[word]
+                f.write(f"{word}\t{bpmf}\t{pinyin}\n")
 
     print(f"詞目 {len(entries)} 筆 -> {dst}")
     print("授權：CC BY-ND 3.0 TW，中華民國教育部《國語辭典簡編本》（2014_20260929）")

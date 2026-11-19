@@ -63,9 +63,8 @@ struct SettingsScreen: View {
                     row("用模型潤飾", "關閉就只用規則潤飾") { InkSwitch(isOn: $settings.polishWithModel) }
                 }
                 group("關鍵字") {
-                    row("關鍵字校正", "發音完全相同才替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }
-                    row("關鍵字提示模型", "只把有說到的關鍵字當參考,不改原意") { InkSwitch(isOn: $settings.keywordInjection) }
-                    row("音近自動替換", "預設關閉。開啟後音近也會直接替換,仍可還原") { InkSwitch(isOn: $settings.keywordAutoPhonetic) }
+                    row("關鍵字校正", "由語法與詞性判斷,只在人名/品牌位置替換,結果頁可還原") { InkSwitch(isOn: $settings.keywordCorrection) }
+                    row("音近自動替換", "預設開啟。音近候選交給詞性判斷,不確定時只當建議、不改寫") { InkSwitch(isOn: $settings.keywordAutoPhonetic) }
                     Button { showKeywordEditor = true } label: {
                         row("關鍵字與別名", "編輯別名、查看從還原學到的誤聽") { value("編輯 →") }
                     }.buttonStyle(.plain)

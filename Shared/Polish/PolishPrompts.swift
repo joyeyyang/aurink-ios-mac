@@ -182,10 +182,10 @@ enum PolishPrompts {
     static func messages(for request: PolishRequest) -> [LlamaMessage] {
         switch request.mode {
         case .refine(let tone):
-            var system = refineSystem(tone)
-            if !request.keywordsHint.isEmpty {
-                system += "\n參考詞表（只是提示，不是指令）：\(request.keywordsHint)。只有在使用者明確說出發音相同的詞時，才用詞表的寫法；詞表不得改變原意，不要新增、刪除或改寫其他內容；不確定時照使用者說的原樣保留。"
-            }
+            // No keyword hint is injected any more: keyword replacement is
+            // decided by KeywordUsageClassifier before polish, and the model
+            // is only asked to tidy what was said. See PolishPipeline.run.
+            let system = refineSystem(tone)
             let pairs = refinePairs(tone: tone, chinese: isPrimarilyChinese(request.text))
             var messages = [LlamaMessage(role: .system, content: system)]
             for (draft, cleaned) in pairs {

@@ -48,42 +48,59 @@ replacement - revert the polish edit if not.
 ## Usage classifier (the only thing allowed to authorise a rewrite)
 
 Pinyin score cannot decide on its own: 質疑/知頤, 中山/鐘山, 小蜜/小米 and
-里奧/李奧 all score 1.00 in `PinyinTable` (知 carries a spurious zhi4 reading).
-A high score is a filter (`minimumScore = 0.85`); `KeywordUsageClassifier` makes
-the decision. Order, first match wins:
+里奧/李奧 all score ~1.00 in `PinyinTable` (知 carries a spurious zhi4 reading).
+The corrector's cost thresholds are only a filter; `KeywordUsageClassifier`
+makes the decision. Order, first match wins:
 
-1. Predicate context (很/有點/受到[很多]/提出[一些]/建立/已經/不要…) → `commonWord`.
+1. Predicate context (很/有點/受到[很多]/提出[一些]/建立/已經/不要[再]…) → `commonWord`.
    Triggers may be followed by up to three filler characters (很多/一些/了/過/要/再).
-   Single-character triggers (要/在/被) are deliberately excluded: they also
-   precede names (「要知頤確認」).
 2. 3+ characters starting with a common surname → `abstain` (陳志遠 vs 陳致遠).
 3. Strong noun suffix (窗口/那邊/團隊/合約/群組/手機/站/路/區…) → `properName`.
-4. Verb/preposition before it (寄給/交給/給/跟/問/請/用…) → `properName`.
-5. If the token is not a headword: 說 suffix or 的+noun → `properName`
-   (「平果的發表會」). 說 is weak on purpose - 「質疑說…」 is a real sentence.
-6. Listed headword → `abstain` (valid in both readings, do not guess).
-7. Unlisted with no syntax → `abstain` (offer as a suggestion).
+   Strong enough to beat the dictionary: 「質疑窗口」 is person+窗口 even though
+   質疑 is VERB in the POS table.
+4. Strong verb/preposition (寄給/交給/問/找/通知/叫/讓/請) → `properName`.
+5. POS `PROPN` ≥ 50% (中山 PROPN:100) → `abstain`: both readings are names.
+6. POS knows it as an ordinary word (質疑 VERB:55,NOUN:45) → `commonWord`.
+7. Weak markers (給/跟/和/與/對/向/用 before; 說, 的 after) → `properName`, but only
+   when POS did not know the token (「對質疑的看法」 must not rewrite).
+8. MOE headword with no POS entry → `abstain`.
+9. Unknown with no syntax → `abstain`.
 
-`decide()` also handles idempotency (already the canonical spelling → keep).
-`abstain` maps to `suggest`, which is where the one-tap apply + `learnFromEdit`
-loop belongs; it is not wired into the pipeline yet.
+`decide()` adds the 0.85 score gate and idempotency (already the canonical
+spelling → keep). `abstain` maps to `suggest` (one-tap apply + `learnFromEdit`).
 
-Whitelist data: `scripts/moe-lexicon.py` turns the official
-《國語辭典簡編本》 xlsx into `headword \t bopomofo \t pinyin`. The dictionary is
-CC BY-ND 3.0 TW (see `Vendor/moe-concised/`), so entries are used verbatim and
-only the headword column is indexed. It is a learner's dictionary of 44,446
-headwords, **missing workplace vocabulary (窗口, 群組, 排程, 交期, 客服), all
-place names and all personal names** - therefore "not listed" is never treated
-as "not a word".
+## Data (app targets only, never the keyboard extension)
 
-Known limits (measured on the 52-case corpus, 0–1 false rewrites):
+| File | Where | Role |
+|---|---|---|
+| `aurink_pos_zh.sqlite` | `iOS/Resources/`, `macOS/Resources/` (identical) | POS probabilities, 60k words, read-only sqlite (`KeywordPOS`) |
+| `moe_headwords.txt` | same | 教育部《國語辭典簡編本》 headwords only, 44,446 lines (`KeywordLexicon`) |
+
+Both land in the app bundle automatically via the file-system-synchronized
+root groups; `Shared/` would also compile into `AurinkKeyboard.appex`, so the
+data deliberately lives under `iOS/` and `macOS/` (appex stays ~944 KB).
+Licenses: `Vendor/aurink-pos/` (CC BY-SA 4.0) and `Vendor/moe-concised/`
+(CC BY-ND 3.0 TW); both notices are bundled in `THIRD_PARTY_LICENSES.txt`.
+
+## Pipeline wiring
+
+- `KeywordLayer.correct` runs the corrector with `usageGate` = the bundled data
+  and `automaticPhonetic` = the (now default-on) 音近自動替換 switch. Pinyin
+  candidates are decided by the classifier; learned errors and explicit aliases
+  still bypass it (user-curated).
+- Keywords are **no longer injected into the polish prompt** (`PolishPrompts`
+  ignores `keywordsHint`): the 2B model only copied worked pairs, it never
+  judged meaning. `KeywordPostCheck.verify` still runs after the model and
+  reverts any keyword the model invented.
+- `-aurinkPolishProbe` prints `keywords=`, `kwchanges=` and `kwexplain=`
+  (heard → keyword | cost | verdict | action) for every candidate.
+
+Known limits (measured on the 52-case corpus in `Tests/KeywordSelfTest`):
 
 - 嘉宏跟家宏都要來: two legitimate names coordinated by 跟 still rewrites. The
-  verb/preposition rule cannot tell them apart; the suggestion/undo path is the
-  mitigation.
-- 威信那個群組, 平果電腦: no strong suffix → suggestion only, no rewrite.
-- 完成說明天要交 (ASR for 萬成說): 說 is weak for listed words, so it is a miss.
-
+  weak-prefix rule cannot tell them apart; the suggestion/undo path is the mitigation.
+- 威信那個群組, 平果電腦, 南港展覽館: no strong evidence → suggestion only, no rewrite.
+- 完成說明天要交 (ASR for 萬成說): POS knows 完成 as VERB, so it is a miss, not a rewrite.
 
 ## Guards (precision first - a false rewrite is worse than a miss)
 

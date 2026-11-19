@@ -62,7 +62,19 @@ struct KeywordLexicon: Sendable {
         self.words = set
     }
 
+    /// Headword-only list, one word per line (moe_headwords.txt).
+    init(headwords: String) {
+        var set = Set<String>()
+        set.reserveCapacity(50_000)
+        for line in headwords.split(separator: "\n") {
+            set.insert(String(line))
+        }
+        self.words = set
+    }
+
     var count: Int { words.count }
+
+    var isEmpty: Bool { words.isEmpty }
 
     func contains(_ word: String) -> Bool {
         guard !word.isEmpty else { return false }
@@ -91,11 +103,16 @@ enum KeywordUsageClassifier {
     ]
 
     /// Verbs and prepositions that take a person/thing as their object
-    /// (「寄給知頤」「問知頤」).
+    /// (「寄給知頤」「問知頤」). Strong: they decide even when the token is
+    /// itself a known word.
     static let namePrefixes = [
-        "寄給", "交給", "給", "跟", "和", "與", "對", "向", "問", "找",
-        "請", "通知", "叫", "讓", "用",
+        "寄給", "交給", "問", "找", "通知", "叫", "讓", "請",
     ]
+
+    /// Weaker object markers (「給知頤」「跟知頤說」「用知頤」). These also
+    /// precede ordinary words (「對質疑的看法」), so they only count when the
+    /// POS table does not know the token as a common word.
+    static let weakPrefixes = ["給", "跟", "和", "與", "對", "向", "用"]
 
     /// Degree adverbs, passive/causative verbs and aspect markers that turn the
     /// token into a predicate (「有點質疑」「受到質疑」「建立威信」).
@@ -142,8 +159,11 @@ enum KeywordUsageClassifier {
 
     /// - Parameter range: offsets in `text` (Characters), as produced by
     ///   `KeywordCorrector`.
+    /// - Parameter pos: the bundled POS table (empty in the keyboard extension
+    ///   and in tests that do not load it).
     static func classify(text: String, range: Range<Int>, spoken: String,
-                         lexicon: KeywordLexicon) -> KeywordVerdict {
+                         lexicon: KeywordLexicon,
+                         pos: KeywordPOS = .empty) -> KeywordVerdict {
         let chars = Array(text)
         let lower = max(0, min(range.lowerBound, chars.count))
         let upper = max(lower, min(range.upperBound, chars.count))
@@ -160,35 +180,59 @@ enum KeywordUsageClassifier {
             return KeywordVerdict(usage: .abstain, reason: "常見姓氏的三字姓名")
         }
 
-        let known = lexicon.contains(spoken)
-
         // 3. Attributive noun after the token: 「知頤窗口」「才玉合約」.
+        //    Strong enough to beat the dictionary: 「質疑窗口」 is a person
+        //    plus 窗口, even though 質疑 is a verb in the POS table.
         for suffix in nameSuffixes where after.hasPrefix(suffix) {
             return KeywordVerdict(usage: .properName, reason: "後接「\(suffix)」")
         }
 
-        // 4. Object of a verb/preposition: 「寄給知頤」「問才玉」.
+        // 4. Object of a strong verb/preposition: 「寄給知頤」「問才玉」.
         for prefix in namePrefixes where before.hasSuffix(prefix) {
             return KeywordVerdict(usage: .properName, reason: "前接「\(prefix)」")
         }
 
-        // 5. Weak suffix: only a name when the token is not itself a word.
-        if !known {
+        let posTags = pos.tags(for: spoken)
+        let posKnown = !posTags.isEmpty
+
+        // 5. POS says proper noun (中山 PROPN:100): both readings are names,
+        //    so guess neither.
+        if pos.isProperNoun(spoken) {
+            let top = posTags.first.map { "\($0.0):\($0.1)" } ?? ""
+            return KeywordVerdict(usage: .abstain, reason: "詞性表 PROPN（\(top)）")
+        }
+
+        // 6. POS knows it as an ordinary word (質疑 VERB:55,NOUN:45): never
+        //    overwrite a word the speaker plausibly said.
+        if posKnown {
+            let top = posTags.first.map { "\($0.0):\($0.1)" } ?? ""
+            return KeywordVerdict(usage: .commonWord, reason: "詞性表一般詞（\(top)）")
+        }
+
+        let known = lexicon.contains(spoken)
+
+        // 7. Weak object markers / weak suffixes: only when POS did not know
+        //    the token (「給以安」「跟家宏」「以安說」「平果的發表會」).
+        if !posKnown {
+            for prefix in weakPrefixes where before.hasSuffix(prefix) {
+                return KeywordVerdict(usage: .properName, reason: "非詞＋前接「\(prefix)」")
+            }
             for suffix in weakSuffixes where after.hasPrefix(suffix) {
                 return KeywordVerdict(usage: .properName, reason: "非詞＋後接「\(suffix)」")
             }
-            // 6. 「平果的發表會」: unlisted token used as an attributive.
+            // 「平果的發表會」: unlisted token used as an attributive.
             if after.hasPrefix("的") {
                 return KeywordVerdict(usage: .properName, reason: "非詞＋後接「的」")
             }
         }
 
-        // 7. A listed headword: valid in both readings, so do not guess.
+        // 8. A listed headword with no POS entry: valid in both readings, so
+        //    do not guess.
         if known {
             return KeywordVerdict(usage: .abstain, reason: "詞典收錄，用法無法判定")
         }
 
-        // 8. Unlisted and no syntax: could be a name or a word the learner's
+        // 9. Unlisted and no syntax: could be a name or a word the learner's
         //    dictionary does not carry. Keep it.
         return KeywordVerdict(usage: .abstain, reason: "詞典查無，且無語法證據")
     }
@@ -196,7 +240,8 @@ enum KeywordUsageClassifier {
     /// Full decision for one candidate: score filter, idempotency, then usage.
     static func decide(spoken: String, keyword: String, score: Double,
                        text: String, range: Range<Int>,
-                       lexicon: KeywordLexicon) -> (decision: KeywordDecision, verdict: KeywordVerdict) {
+                       lexicon: KeywordLexicon,
+                       pos: KeywordPOS = .empty) -> (decision: KeywordDecision, verdict: KeywordVerdict) {
         if ChineseNormalize.toTraditional(spoken) == ChineseNormalize.toTraditional(keyword) {
             return (.keep, KeywordVerdict(usage: .commonWord, reason: "已是正確寫法"))
         }
@@ -204,11 +249,29 @@ enum KeywordUsageClassifier {
             let reason = String(format: "相似度 %.2f 低於 %.2f", score, minimumScore)
             return (.keep, KeywordVerdict(usage: .abstain, reason: reason))
         }
-        let verdict = classify(text: text, range: range, spoken: spoken, lexicon: lexicon)
+        let verdict = classify(text: text, range: range, spoken: spoken,
+                               lexicon: lexicon, pos: pos)
         switch verdict.usage {
         case .properName: return (.replace, verdict)
         case .commonWord: return (.keep, verdict)
         case .abstain: return (.suggest, verdict)
         }
     }
+}
+
+/// The data the classifier needs. When this is set on `KeywordCorrector.Options`,
+/// phonetic (pinyin) candidates are decided by `KeywordUsageClassifier` instead
+/// of the static guard lexicon - the classifier subsumes it (POS table + MOE
+/// headwords) and adds syntax. Learned errors and explicit aliases still bypass
+/// it: the user curated those.
+struct KeywordUsageGate: Sendable {
+    var lexicon: KeywordLexicon
+    var pos: KeywordPOS
+
+    init(lexicon: KeywordLexicon = .empty, pos: KeywordPOS = .empty) {
+        self.lexicon = lexicon
+        self.pos = pos
+    }
+
+    var isUsable: Bool { !lexicon.isEmpty || !pos.isEmpty }
 }
