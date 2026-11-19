@@ -127,9 +127,17 @@ final class KeyboardSession: ObservableObject {
     /// manual instruction above covers the rest.
     private func requestHandoffNotification(sessionID id: String) {
         let center = UNUserNotificationCenter.current()
-        center.getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized
-                    || settings.authorizationStatus == .provisional else { return }
+        center.getNotificationSettings { [weak self] settings in
+            let allowed = settings.authorizationStatus == .authorized
+                || settings.authorizationStatus == .provisional
+            guard allowed else {
+                // No banner is coming, so do not tell the user to tap one.
+                Task { @MainActor in
+                    guard let self, self.sessionID == id, self.state == .launching else { return }
+                    self.message = "切到 Aurink，它會自己開始錄音；說完回來文字會貼上"
+                }
+                return
+            }
             let content = UNMutableNotificationContent()
             content.title = "Aurink 聽筆"
             content.body = "點一下開始錄音"
