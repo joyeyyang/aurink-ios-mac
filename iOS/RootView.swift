@@ -92,6 +92,13 @@ struct RootView: View {
                 AurinkBridge.writeHandoff(sessionID: UUID().uuidString)
                 AurinkBridge.diag("probe.handoff", "seeded")
             }
+            // Diagnostic probe: `-aurinkFakeStart YES` issues a keyboard-style
+            // start command at launch, so the background mic failure path (and
+            // its bg-mic classification) can be checked on the phone.
+            if UserDefaults.standard.bool(forKey: "aurinkFakeStart"),
+               let url = URL(string: "aurink://dictate?session=classif-probe") {
+                host.handle(url: url)
+            }
             // A cold launch started by the keyboard's `aurink://dictate` may
             // deliver `.onOpenURL` before this task has a host to hand it to.
             if let url = pendingDictationURL {

@@ -148,6 +148,15 @@ final class MicCapture {
         engine.stop()
         #if os(iOS)
         guard !keepAlive else { return }
+        #if !AURINK_KEYBOARD
+        // Deactivating the session here is what breaks the *next* background
+        // take: once it is off, iOS refuses to hand the input back to an app
+        // that is not in the foreground ('what' 2003329396 on the next start).
+        // The standby armed this session in the foreground on purpose, so leave
+        // it active; the engine is stopped and the tap removed, so no audio
+        // is captured between takes - the mic only ever runs while recording.
+        if StandbyAudio.shared.inputReady { return }
+        #endif
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         #endif
     }
