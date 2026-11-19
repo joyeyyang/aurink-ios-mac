@@ -95,6 +95,9 @@ final class MicCapture {
 
         let input = engine.inputNode
         let format = input.inputFormat(forBus: 0)
+        #if os(iOS)
+        AurinkBridge.diag("mic", "input fmt=\(Int(format.sampleRate))x\(Int(format.channelCount)) available=\(AVAudioSession.sharedInstance().isInputAvailable) armed=\(standbyArmed)")
+        #endif
         guard format.sampleRate > 0 else {
             throw CaptureError.noMicrophone
         }
@@ -127,7 +130,17 @@ final class MicCapture {
         }
 
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            // 'what' (2003329396) is what a backgrounded app gets: the engine
+            // has no usable input format because iOS does not hand a
+            // background app a microphone. Log enough to tell that apart from
+            // a real hardware problem.
+            let ns = error as NSError
+            AurinkBridge.diag("mic", "engine start failed: \(ns.domain) \(ns.code) inFmt=\(Int(format.sampleRate))x\(Int(format.channelCount))")
+            throw error
+        }
     }
 
     func stop(keepAlive: Bool = false) {

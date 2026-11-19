@@ -116,13 +116,36 @@ final class RecordingDriverAdapter: DictationSessionDriver {
 
     /// The audio session errors are precise but unreadable, and one of them has
     /// an obvious next step. Never invent a different failure: classify this one
-    /// so the keyboard can open the app and record there.
+    /// so the keyboard can hand the take to the app in the foreground.
     private static func failure(_ message: String) -> DictationError {
         // 560557684 is '!act': iOS refused to activate an input session for an
         // app that is in the background.
         if message.contains("560557684") {
             return DictationError(
-                errorDescription: "iOS 不允許鍵盤在背景使用麥克風,請在 Aurink 裡錄音",
+                errorDescription: "iOS 不允許鍵盤在背景使用麥克風，請在 Aurink 裡錄音",
+                code: "bg-mic"
+            )
+        }
+        // 2003329396 is 'what' (kAudioFormatUnspecifiedError): the audio engine
+        // has no usable input format. That is what a backgrounded app gets -
+        // iOS does not hand a background app a microphone, not even on a
+        // session that was armed in the foreground (verified on iOS 26: the
+        // armed session still fails with 'what' a few seconds later).
+        if message.contains("2003329396") {
+            if AurinkBridge.isAppForeground {
+                return DictationError(errorDescription: "麥克風沒有可用的聲音格式，請再按一次")
+            }
+            return DictationError(
+                errorDescription: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音",
+                code: "bg-mic"
+            )
+        }
+        // Any other failure while the app is in the background has the same
+        // remedy: the microphone only exists in the foreground. Classify it so
+        // the keyboard hands the take over instead of showing a dead end.
+        if !AurinkBridge.isAppForeground {
+            return DictationError(
+                errorDescription: "iOS 不讓背景 App 用麥克風，請切到 Aurink 錄音",
                 code: "bg-mic"
             )
         }

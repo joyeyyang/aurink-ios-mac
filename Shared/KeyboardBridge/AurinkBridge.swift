@@ -149,8 +149,13 @@ enum AurinkBridge {
         defaults?.set(on, forKey: foregroundKey)
     }
 
+    /// The raw flag, without the heartbeat check: the app itself is obviously
+    /// alive when it reads this, and it is the app that has to know whether the
+    /// microphone is reachable from where it is running.
+    static var isAppForeground: Bool { defaults?.bool(forKey: foregroundKey) ?? false }
+
     static func appIsForeground() -> Bool {
-        appIsAlive() && (defaults?.bool(forKey: foregroundKey) ?? false)
+        appIsAlive() && isAppForeground
     }
 
     // MARK: Diagnostics
