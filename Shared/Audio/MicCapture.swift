@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+#if os(iOS) && !AURINK_KEYBOARD
+import UIKit
+#endif
 
 /// Microphone in, 16 kHz mono float32 out, with a rough loudness per chunk.
 ///
@@ -16,9 +19,15 @@ final class MicCapture {
 
     enum CaptureError: LocalizedError {
         case noMicrophone
+        case background
+
         var errorDescription: String? {
             switch self {
             case .noMicrophone: return "找不到可用的麥克風。"
+            // The exact wording matters: `RecordingDriverAdapter` classifies a
+            // failure by it, and "bg-mic" is what makes the keyboard hand the
+            // take to the app in the foreground instead of showing a dead end.
+            case .background: return "iOS 不讓背景 App 錄音，請切到 Aurink 錄音"
             }
         }
     }
@@ -56,17 +65,23 @@ final class MicCapture {
     /// session down between segments. Ordinary dictation leaves it false.
     func start(keepAlive: Bool = false) throws {
         countLock.lock(); _capturedFrames = 0; countLock.unlock()
-        #if os(iOS)
-        // When standby armed an input-capable session in the foreground, all
-        // iOS lets a backgrounded app do is start audio on that session -
-        // re-configuring or re-activating here is exactly what it refuses
-        // with '!act' 560557684. Skip straight to the engine in that case.
-        #if !AURINK_KEYBOARD
-        let standbyArmed = StandbyAudio.shared.inputReady && !keepAlive
-        #else
-        let standbyArmed = false
+        #if os(iOS) && !AURINK_KEYBOARD
+        // A backgrounded app has no microphone, armed session or not. Verified
+        // on iOS 26: the engine either fails with 'what' (2003329396) or starts
+        // and then delivers silence, which reached ASR as a "successful" take
+        // that recognised nothing. Refusing up front is what lets the keyboard
+        // hand the take to the app while it is on screen.
+        guard UIApplication.shared.applicationState != .background else {
+            AurinkBridge.diag("mic", "refused: app in background")
+            throw CaptureError.background
+        }
         #endif
-        if !standbyArmed {
+        #if os(iOS)
+        // Always configure and activate here. Trusting a previously "armed"
+        // session was wrong: standby's reassert can fail while backgrounded
+        // ('!act' 560557684) and the stale flag then skipped activation for a
+        // take that ran in the foreground, which opened the engine into a
+        // session that was not actually active.
         let session = AVAudioSession.sharedInstance()
         if keepAlive {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
@@ -90,13 +105,12 @@ final class MicCapture {
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         }
         AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
-        }
         #endif
 
         let input = engine.inputNode
         let format = input.inputFormat(forBus: 0)
         #if os(iOS)
-        AurinkBridge.diag("mic", "input fmt=\(Int(format.sampleRate))x\(Int(format.channelCount)) available=\(AVAudioSession.sharedInstance().isInputAvailable) armed=\(standbyArmed)")
+        AurinkBridge.diag("mic", "input fmt=\(Int(format.sampleRate))x\(Int(format.channelCount)) available=\(AVAudioSession.sharedInstance().isInputAvailable)")
         #endif
         guard format.sampleRate > 0 else {
             throw CaptureError.noMicrophone
@@ -149,12 +163,11 @@ final class MicCapture {
         #if os(iOS)
         guard !keepAlive else { return }
         #if !AURINK_KEYBOARD
-        // Deactivating the session here is what breaks the *next* background
-        // take: once it is off, iOS refuses to hand the input back to an app
-        // that is not in the foreground ('what' 2003329396 on the next start).
-        // The standby armed this session in the foreground on purpose, so leave
-        // it active; the engine is stopped and the tap removed, so no audio
-        // is captured between takes - the mic only ever runs while recording.
+        // The standby silent loop shares this session. Deactivating it here
+        // would stop that loop and let iOS suspend the process, which is what
+        // the keyboard needs alive to hand a take over quickly. The engine is
+        // stopped and the tap removed, so no audio is captured in between: the
+        // mic only runs while a take is actually recording.
         if StandbyAudio.shared.inputReady { return }
         #endif
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

@@ -122,9 +122,13 @@ final class KeyboardSessionHost {
         #endif
     }
 
-    /// Handle `aurink://dictate?session=...` opened by the keyboard when the app was not alive.
+    /// Handle `aurink://dictate?session=...` opened by the keyboard.
     func handle(url: URL) {
         guard let id = AurinkBridge.sessionID(from: url) else { return }
+        // The keyboard leaves a handoff *and* tries this URL. Whichever path
+        // gets here first must consume the other, or the next activation would
+        // find the same request and start a second take for one tap.
+        if AurinkBridge.readHandoff()?.sessionID == id { AurinkBridge.clearHandoff() }
         Task { await begin(sessionID: id) }
     }
 
@@ -133,6 +137,16 @@ final class KeyboardSessionHost {
     /// no URL to react to in that path. Returns true when a request was found.
     @discardableResult
     func beginPendingHandoff() -> Bool {
+        #if os(iOS) && !AURINK_KEYBOARD
+        // Bringing Aurink forward is what makes the microphone legal. Consuming
+        // the request a moment before the scene is active started a take whose
+        // engine ran but delivered no audio (peak 0.01, ASR 0 chars); wait for
+        // the scene-phase change, which calls this again.
+        guard UIApplication.shared.applicationState != .background else {
+            AurinkBridge.diag("app.handoff", "deferred, app still in background")
+            return false
+        }
+        #endif
         guard activeSession.isEmpty, !beginning, let handoff = AurinkBridge.readHandoff() else { return false }
         AurinkBridge.clearHandoff()
         AurinkBridge.diag("app.handoff", "session=\(handoff.sessionID.prefix(8))")
@@ -171,6 +185,17 @@ final class KeyboardSessionHost {
 
     private func begin(sessionID: String) async {
         guard !beginning else { return }
+        #if os(iOS) && !AURINK_KEYBOARD
+        // Last line of defence: a queued command or an early URL open can ask
+        // for a take while iOS still has the app in the background, where the
+        // mic either fails ('what') or records silence. Say what happened
+        // instead of producing an empty take.
+        guard UIApplication.shared.applicationState != .background else {
+            AurinkBridge.diag("app.begin", "refused, app in background")
+            fail(sessionID: sessionID, message: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音", code: "bg-mic")
+            return
+        }
+        #endif
         guard activeSession.isEmpty || activeSession == sessionID else {
             AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
             return

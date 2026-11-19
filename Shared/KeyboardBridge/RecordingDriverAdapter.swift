@@ -118,6 +118,11 @@ final class RecordingDriverAdapter: DictationSessionDriver {
     /// an obvious next step. Never invent a different failure: classify this one
     /// so the keyboard can hand the take to the app in the foreground.
     private static func failure(_ message: String) -> DictationError {
+        // MicCapture refuses to open the mic at all while the app is
+        // backgrounded; its message says so, and the remedy is the handoff.
+        if message.contains("背景 App") {
+            return DictationError(errorDescription: message, code: "bg-mic")
+        }
         // 560557684 is '!act': iOS refused to activate an input session for an
         // app that is in the background.
         if message.contains("560557684") {

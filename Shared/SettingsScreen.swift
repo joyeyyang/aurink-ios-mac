@@ -78,7 +78,7 @@ struct SettingsScreen: View {
                         Button(action: onKeyboardPreview) {
                             row("鍵盤預覽", "只有麥克風與錄音,不是完整鍵盤") { value("查看 →") }
                         }.buttonStyle(.plain)
-                        row("背景待命", "離開 App 後仍可在鍵盤直接錄音。背景會保持音訊 session 待命;麥克風只在錄音當下開啟") {
+                        row("背景待命", "讓 Aurink 留在背景待命，鍵盤按下麥克風時能立刻接手錄音（iOS 只允許 App 在前景錄音，所以需要切到 Aurink，一鍵即可）") {
                             InkSwitch(isOn: $settings.standby)
                         }
                         #if os(iOS)

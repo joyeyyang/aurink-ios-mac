@@ -17,14 +17,15 @@ import OSLog
 /// 1. Keep-alive: the app renders silence through `AVAudioPlayer`. Nothing is
 ///    audible, the session mixes with (never interrupts) other apps' audio.
 ///
-/// 2. An input-capable session, armed in the foreground. iOS refuses to
-///    ACTIVATE an input session for a backgrounded app ('!act' 560557684),
-///    which is why opening the mic per take bounced every keyboard take to
-///    the app. The Typeless/VivaDicta pattern instead activates
-///    `.playAndRecord` once, here, while the app is in the foreground, and
-///    keeps it active. Starting an already-active session's input from the
-///    background is allowed, so a keyboard take just starts the engine — no
-///    app switch, and no new activation for iOS to refuse.
+/// 2. An input-capable session, kept ready. On iOS the microphone is only
+///    available to an app that is on screen - a backgrounded app gets 'what'
+///    (kAudioFormatUnspecifiedError) from the engine, or silence when the
+///    engine starts on an armed session (both verified on iOS 26). So a
+///    keyboard take cannot record here; it is handed to the app, which the
+///    user brings forward. Keeping `.playAndRecord` armed still pays off:
+///    the take starts without a session change, and the silent loop is what
+///    keeps this process resident so that handover starts instantly instead
+///    of cold-launching.
 ///
 /// The microphone itself is still opened per take (`RecorderModel` installs
 /// the input tap on start and removes it on stop), so the status-bar mic
@@ -44,10 +45,10 @@ final class StandbyAudio {
     )
 
     private(set) var isRunning = false
-    /// True while the active session is `.playAndRecord`: the mic can be
-    /// opened from the background without a new activation. False when the
-    /// mic permission has not been granted yet (session falls back to
-    /// playback-only until it is).
+    /// True while the active session is `.playAndRecord`: the mic permission is
+    /// granted and a take can be opened without any new activation. Also tells
+    /// `MicCapture.stop` to leave the session up, so the silent loop that keeps
+    /// this process alive is not torn down between takes.
     ///
     /// Read from the capture queue (`MicCapture.start` runs off the main
     /// actor), so it is deliberately unchecked: a plain flag whose worst case

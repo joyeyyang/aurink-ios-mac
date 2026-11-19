@@ -77,6 +77,21 @@ struct RootView: View {
             AurinkPipeline.shared.attach(model)
             let host = KeyboardSessionHost(driver: RecordingDriverAdapter(
                 recorder: model, polish: { raw in
+                    // Nothing was recognised: there is nothing to polish, and
+                    // loading the model for an empty string is how a take ended
+                    // up spinning in 整理中.
+                    guard !raw.isEmpty else { return raw }
+                    #if os(iOS)
+                    // Model polish only runs on screen. iOS refuses GPU work to
+                    // a background app, and the CPU fallback would be loading a
+                    // 2 GB model while the app is about to be suspended - the
+                    // keyboard would wait for a text that never comes. The raw
+                    // transcript lands at the cursor instead.
+                    if UIApplication.shared.applicationState == .background {
+                        AurinkBridge.diag("app.polish", "backgrounded, using raw text")
+                        return raw
+                    }
+                    #endif
                     // If the pipeline produced nothing (model not loaded, polish
                     // skipped), insert the raw transcript rather than an empty
                     // string: the user spoke, so something must land at the cursor.
@@ -108,6 +123,11 @@ struct RootView: View {
                     }
                 }
             }
+            // Tell the keyboard where we are before consuming anything: a
+            // handoff is only taken while the app is actually in front (see
+            // `beginPendingHandoff`). A cold launch can reach this task before
+            // the scene-phase change has fired.
+            AurinkBridge.setAppForeground(scenePhase == .active)
             // A cold launch started by the keyboard's `aurink://dictate` may
             // deliver `.onOpenURL` before this task has a host to hand it to.
             if let url = pendingDictationURL {
@@ -118,7 +138,6 @@ struct RootView: View {
                 // recording screen so it is obvious the mic now belongs to us.
                 tab = .record
             }
-            AurinkBridge.setAppForeground(scenePhase == .active)
             let args = UserDefaults.standard
             if args.bool(forKey: "aurinkSeed") { HistoryStore.shared.seedForScreenshots() }
             // Diagnostic probe: `-aurinkPolishProbe <text>` runs one real polish

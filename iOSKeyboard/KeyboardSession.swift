@@ -18,6 +18,7 @@ final class KeyboardSession: ObservableObject {
     private var sessionID = ""
     private var observer: DarwinNotifier?
     private var clock: Timer?
+    private var poll: Timer?
     private var launchTimeout: Task<Void, Never>?
 
     func attach() {
@@ -28,11 +29,22 @@ final class KeyboardSession: ObservableObject {
         observer = DarwinNotifier(name: AurinkBridge.Note.snapshotChanged) { [weak self] in
             Task { @MainActor in self?.refresh() }
         }
+        // The app cannot post a notification while iOS has it suspended, so a
+        // take that ended (or a polish that never returned) would leave the
+        // keyboard showing 錄音中/整理中 forever. Poll the snapshot while the
+        // keyboard is up: this is the only way out of that state. `.common`
+        // mode so the timer keeps firing while the user touches the keyboard.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refresh() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        poll = timer
         refresh()
     }
 
     func detach() {
         clock?.invalidate(); clock = nil
+        poll?.invalidate(); poll = nil
         launchTimeout?.cancel()
     }
 
@@ -63,36 +75,31 @@ final class KeyboardSession: ObservableObject {
         message = nil
         elapsed = 0
         state = .launching
-        if AurinkBridge.appIsAlive() {
-            // The app is running: standby may have armed an input-capable
-            // session in the foreground, and iOS lets a background app start
-            // audio on a session that is already active. Ask it to record; if
-            // the session was not armed, the failure comes back as "bg-mic" and
-            // we hand the take over below.
-            AurinkBridge.diag("kb.start", "app alive, command sent foreground=\(AurinkBridge.appIsForeground())")
+        if AurinkBridge.appIsForeground() {
+            // Aurink is the app on screen, so the mic is legal here: drive it
+            // directly and let the snapshot report progress.
+            AurinkBridge.diag("kb.start", "app foreground, command sent")
             AurinkBridge.send(.start, sessionID: sessionID)
-        } else {
-            // The app is not running (or standby is off). iOS will not let the
-            // keyboard launch it, so leave the request and tell the user to
-            // switch: the app starts that take as soon as it becomes active.
-            AurinkBridge.diag("kb.start", "app not alive, handoff")
-            AurinkBridge.writeHandoff(sessionID: sessionID)
-            if let url = AurinkBridge.dictationURL(sessionID: sessionID) { _ = openURL(url) }
-            requestHandoffNotification(sessionID: sessionID)
-            message = "請開啟 Aurink，它會自己開始錄音；說完回來就會貼上文字"
+            launchTimeout?.cancel()
+            launchTimeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 12_000_000_000)
+                guard let self, !Task.isCancelled, self.state == .launching else { return }
+                self.state = .failed
+                self.message = "Aurink 沒有回應，請再按一次"
+            }
+            return
         }
-        launchTimeout?.cancel()
-        launchTimeout = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            guard let self, !Task.isCancelled, self.state == .launching else { return }
-            self.state = .failed
-            self.message = "Aurink 沒有回應。請先開啟 App 一次,並在設定開啟「背景待命」"
-        }
+        // iOS gives a background app no microphone. Asking anyway cost the user
+        // a dead take: the engine either failed with 'what' (2003329396) or
+        // started and delivered silence, which looked like a recording that
+        // recognised nothing. Recording has to happen on screen, so hand the
+        // request over instead of pretending we can record here.
+        AurinkBridge.diag("kb.start", "app not foreground, handoff")
+        handOffToApp()
     }
 
-    /// The app could not open the microphone (backgrounded, no armed session).
     /// iOS gives a keyboard neither the mic nor the right to open its app, so
-    /// leave a request the app picks up when the user brings it forward, and say
+    /// leave a request that Aurink picks up the moment it is on screen, and say
     /// exactly what to do. No pretending that the app was opened.
     private func handOffToApp() {
         let id = UUID().uuidString
@@ -101,8 +108,9 @@ final class KeyboardSession: ObservableObject {
         AurinkBridge.diag("kb.handoff", "session=\(id.prefix(8))")
         elapsed = 0
         state = .launching
-        message = "已把錄音交給 Aurink：切到 Aurink 會自動開始，說完回來就會貼上文字"
-        // Harmless on builds that ignore it; never load-bearing.
+        message = "點下面的通知或切到 Aurink，它會自己開始錄音；說完回來就會貼上文字"
+        // Best effort: on some builds the responder accepts this URL, on others
+        // it reports success and does nothing. Never load-bearing.
         if let url = AurinkBridge.dictationURL(sessionID: id) { _ = openURL(url) }
         requestHandoffNotification(sessionID: id)
         launchTimeout?.cancel()
@@ -144,6 +152,20 @@ final class KeyboardSession: ObservableObject {
             sessionID = snap.sessionID
         }
         guard snap.sessionID == sessionID || sessionID.isEmpty else { return }
+        // 整理中 needs its own deadline. Polish runs in the app; if iOS suspends
+        // it half-way the snapshot never changes again and no notification ever
+        // arrives, so the generic 90 s staleness check is far too slow to be
+        // useful here. After this the user can simply press the mic again.
+        if snap.state == .processing, Date().timeIntervalSince(snap.updatedAt) > 25 {
+            if state != .failed {
+                AurinkBridge.diag("kb.snap", "processing timed out")
+                stopClock()
+                state = .failed
+                message = "整理太久，請再按一次麥克風"
+                AurinkBridge.send(.cancel, sessionID: sessionID)
+            }
+            return
+        }
         if AurinkBridge.isStale(snap) {
             if state != .idle { state = .failed; message = "Aurink 已停止,請重試" }
             return
