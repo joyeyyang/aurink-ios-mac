@@ -12,3 +12,6 @@ Vendor/sherpa-onnx.xcframework/
 Vendor/onnxruntime.xcframework/
 Vendor/*.tar.bz2
 Vendor/SherpaOnnxC/c-api.h
+
+# 教育部《國語辭典簡編本》原始匯出（7 MB）；用 scripts/moe-lexicon.py 重新產生，見 Vendor/moe-concised/README.md
+dict_concised_*.xlsx
