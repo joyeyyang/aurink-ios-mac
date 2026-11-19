@@ -156,12 +156,12 @@ final class KeyboardSession: ObservableObject {
         // it half-way the snapshot never changes again and no notification ever
         // arrives, so the generic 90 s staleness check is far too slow to be
         // useful here. After this the user can simply press the mic again.
-        if snap.state == .processing, Date().timeIntervalSince(snap.updatedAt) > 25 {
+        if snap.state == .processing, Date().timeIntervalSince(snap.updatedAt) > 35 {
             if state != .failed {
                 AurinkBridge.diag("kb.snap", "processing timed out")
                 stopClock()
                 state = .failed
-                message = "整理太久，請再按一次麥克風"
+                message = "整理太久（Aurink 可能被系統暫停），請再按一次麥克風"
                 AurinkBridge.send(.cancel, sessionID: sessionID)
             }
             return

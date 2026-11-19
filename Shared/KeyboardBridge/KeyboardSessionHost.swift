@@ -81,8 +81,15 @@ final class KeyboardSessionHost {
         driver.onTakeEnded = { [weak self] text in
             guard let self, !self.activeSession.isEmpty else { return }
             let id = self.activeSession
-            self.activeSession = ""
             self.refresh?.cancel()
+            // A take that ended by itself with nothing recognised is a failure,
+            // not a result: publishing an empty "ready" made the keyboard drop
+            // silently back to idle as if the user had never spoken.
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                self.fail(sessionID: id, message: "沒有收到聲音，請再說一次")
+                return
+            }
+            self.activeSession = ""
             AurinkBridge.diag("app.rec", "ended itself, chars=\(text.count)")
             self.publish(text, sessionID: id)
         }
