@@ -40,6 +40,50 @@ replacement - revert the polish edit if not.
 - `CommonWords.swift` - guard lexicon (common zh words + common English words).
 - `KeywordCorrection.swift` - `KeywordCorrecting` protocol + result types.
 - `KeywordCorrector.swift` - the engine.
+- `KeywordUsageClassifier.swift` - decides whether a candidate is a name or an
+  ordinary word in this sentence (`properName` / `commonWord` / `abstain`) from
+  syntax plus the dictionary headword whitelist, and turns that into
+  `replace` / `keep` / `suggest`. See below.
+
+## Usage classifier (the only thing allowed to authorise a rewrite)
+
+Pinyin score cannot decide on its own: 質疑/知頤, 中山/鐘山, 小蜜/小米 and
+里奧/李奧 all score 1.00 in `PinyinTable` (知 carries a spurious zhi4 reading).
+A high score is a filter (`minimumScore = 0.85`); `KeywordUsageClassifier` makes
+the decision. Order, first match wins:
+
+1. Predicate context (很/有點/受到[很多]/提出[一些]/建立/已經/不要…) → `commonWord`.
+   Triggers may be followed by up to three filler characters (很多/一些/了/過/要/再).
+   Single-character triggers (要/在/被) are deliberately excluded: they also
+   precede names (「要知頤確認」).
+2. 3+ characters starting with a common surname → `abstain` (陳志遠 vs 陳致遠).
+3. Strong noun suffix (窗口/那邊/團隊/合約/群組/手機/站/路/區…) → `properName`.
+4. Verb/preposition before it (寄給/交給/給/跟/問/請/用…) → `properName`.
+5. If the token is not a headword: 說 suffix or 的+noun → `properName`
+   (「平果的發表會」). 說 is weak on purpose - 「質疑說…」 is a real sentence.
+6. Listed headword → `abstain` (valid in both readings, do not guess).
+7. Unlisted with no syntax → `abstain` (offer as a suggestion).
+
+`decide()` also handles idempotency (already the canonical spelling → keep).
+`abstain` maps to `suggest`, which is where the one-tap apply + `learnFromEdit`
+loop belongs; it is not wired into the pipeline yet.
+
+Whitelist data: `scripts/moe-lexicon.py` turns the official
+《國語辭典簡編本》 xlsx into `headword \t bopomofo \t pinyin`. The dictionary is
+CC BY-ND 3.0 TW (see `Vendor/moe-concised/`), so entries are used verbatim and
+only the headword column is indexed. It is a learner's dictionary of 44,446
+headwords, **missing workplace vocabulary (窗口, 群組, 排程, 交期, 客服), all
+place names and all personal names** - therefore "not listed" is never treated
+as "not a word".
+
+Known limits (measured on the 52-case corpus, 0–1 false rewrites):
+
+- 嘉宏跟家宏都要來: two legitimate names coordinated by 跟 still rewrites. The
+  verb/preposition rule cannot tell them apart; the suggestion/undo path is the
+  mitigation.
+- 威信那個群組, 平果電腦: no strong suffix → suggestion only, no rewrite.
+- 完成說明天要交 (ASR for 萬成說): 說 is weak for listed words, so it is a miss.
+
 
 ## Guards (precision first - a false rewrite is worse than a miss)
 
@@ -78,6 +122,19 @@ replacement - revert the polish edit if not.
 ```
 swiftc -swift-version 5 -o keywordstest Shared/Keywords/*.swift Tests/KeywordsSelfTest/main.swift
 ./keywordstest
+```
+
+Usage-classifier corpus (52 cases) lives in `Tests/KeywordSelfTest/main.swift` and
+runs against a small hand-written whitelist so CI needs no data file. To run the
+same corpus against the generated dictionary:
+
+```
+swiftc -swift-version 5 -O -o kwtest Shared/Keywords/*.swift \
+  Shared/Pipeline/KeywordLayers.swift Shared/Pipeline/CTCKeywordSpotting.swift \
+  Shared/Audio/ASRCore.swift Shared/Link/LinkProtocol.swift \
+  Shared/Store/ModelManager.swift Shared/Store/AppPaths.swift \
+  Tests/KeywordSelfTest/main.swift
+AURINK_MOE_TSV=build/moe/moe_concised.tsv ./kwtest
 ```
 
 Trap sentences (homophone false-positive checks) and a keyword recall set;

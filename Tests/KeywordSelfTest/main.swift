@@ -75,6 +75,144 @@ check("tiny tail is merged", ChunkPlanner.chunks(count: 29 * rate + 3000).last!.
 check("stitch drops duplicated overlap", TextStitcher.join(["今天天氣很好我們去", "我們去公園玩"]) == "今天天氣很好我們去公園玩")
 check("stitch keeps unrelated parts", TextStitcher.join(["你好", "世界"]) == "你好世界")
 
+// MARK: - Keyword usage classifier
+//
+// Headwords mirror 教育部《國語辭典簡編本》 coverage: it lists these ordinary
+// words but no place names, brands or personal names - the same gap the real
+// TSV has (窗口, 群組, 中山, 小蜜 are absent), so the corpus stays honest.
+// Set AURINK_MOE_TSV to run the same corpus against the generated dictionary.
+let moeLexicon: KeywordLexicon = {
+    if let path = ProcessInfo.processInfo.environment["AURINK_MOE_TSV"],
+       let lex = try? KeywordLexicon(tsvContentsOf: URL(fileURLWithPath: path)) {
+        return lex
+    }
+    return KeywordLexicon(words: ["質疑", "威信", "徵信", "建議", "進行", "完成", "討論"])
+}()
+
+func classifyCase(_ id: String, _ text: String, _ spoken: String) -> KeywordVerdict {
+    let chars = Array(text)
+    let spokenChars = Array(spoken)
+    guard !spokenChars.isEmpty, spokenChars.count <= chars.count,
+          let start = (0...(chars.count - spokenChars.count)).first(where: {
+              String(chars[$0..<($0 + spokenChars.count)]) == spoken
+          }) else {
+        failures += 1
+        print("FAIL \(id): span not found for \(spoken) in \(text)")
+        return KeywordVerdict(usage: .abstain, reason: "span not found")
+    }
+    return KeywordUsageClassifier.classify(text: text, range: start..<(start + spokenChars.count),
+                                           spoken: spoken, lexicon: moeLexicon)
+}
+
+func expectUsage(_ id: String, _ text: String, _ spoken: String, _ want: KeywordUsage) {
+    let v = classifyCase(id, text, spoken)
+    check("\(id) \(want.rawValue): \(text) [\(v.reason)]", v.usage == want)
+}
+
+let usageCases: [(String, String, String, KeywordUsage)] = [
+    // A. verb vs name (same word). Name slots rewrite, predicates do not.
+    ("A1", "這個專案的質疑窗口先給業務確認", "質疑", .properName),
+    ("A2", "質疑窗口那邊的合約要重簽", "質疑", .properName),
+    ("A3", "我明天會跟質疑窗口確認", "質疑", .properName),
+    ("A4", "合約寄給質疑", "質疑", .properName),
+    ("A5", "這件事要問質疑", "質疑", .properName),
+    ("A6", "質疑那邊的戴爾專案要跟里奧對一下", "質疑", .properName),
+    ("A7", "我對這件事有點質疑，先不要簽", "質疑", .commonWord),
+    ("A8", "質疑這個做法不合理", "質疑", .abstain),
+    ("A9", "他很質疑這個安排", "質疑", .commonWord),
+    ("A10", "這個做法受到很多質疑", "質疑", .commonWord),
+    ("A11", "客戶提出了一些質疑", "質疑", .commonWord),
+    ("A12", "不要再質疑了", "質疑", .commonWord),
+    ("A13", "這個決定引來不少質疑", "質疑", .commonWord),
+    ("A14", "質疑這兩個字怎麼寫？", "質疑", .abstain),
+    // B. name vs name (neither is a word).
+    ("B1", "請才玉那邊先準備", "才玉", .properName),
+    ("B2", "才玉的合約要重簽", "才玉", .properName),
+    ("B3", "知頤窗口那邊的才玉合約要重簽", "才玉", .properName),
+    ("B4", "以安說明天要交", "以安", .properName),
+    ("B5", "這個案子給以安處理", "以安", .properName),
+    ("B6", "開文說下週要交", "開文", .properName),
+    ("B7", "把文件交給開文", "開文", .properName),
+    // C. noun vs noun: only clear collocations decide.
+    ("C1", "用威信傳給我", "威信", .properName),
+    ("C2", "他在公司建立威信", "威信", .commonWord),
+    ("C3", "威信那個群組加我一下", "威信", .abstain),
+    ("C4", "這件事有點徵信問題", "徵信", .commonWord),
+    // D. place vs place: 南港 is not a headword, so no automatic rewrite.
+    ("D1", "明天去內胡站集合", "內胡", .properName),
+    ("D2", "他住中山北路", "中山", .abstain),
+    // E. brand vs everyday word.
+    ("E1", "小蜜手機什麼時候出", "小蜜", .properName),
+    ("E2", "她是他的小蜜", "小蜜", .abstain),
+    ("E3", "平果的發表會", "平果", .properName),
+    // F. exact homophone of a name.
+    ("F2", "里奧說明天要交報告", "里奧", .properName),
+    // G. traps.
+    ("G2", "陳志遠說下週交", "陳志遠", .abstain),
+    // H. held-out families (not used while tuning the lists).
+    ("H1", "請進行那邊先報價", "進行", .properName),
+    ("H2", "這個專案要進行確認", "進行", .abstain),
+    ("H3", "完成說明天要交", "完成", .abstain),
+    ("H4", "這件事已經完成", "完成", .commonWord),
+    ("H5", "請建議窗口處理", "建議", .properName),
+    ("H6", "我建議這樣做", "建議", .abstain),
+    ("H7", "家宏的合約要重簽", "家宏", .properName),
+    ("H8", "嘉宏跟家宏都要來", "家宏", .properName),
+    ("H9", "亞婷說下週交", "亞婷", .properName),
+    ("H10", "平果電腦什麼時候出", "平果", .abstain),
+    ("H11", "南港展覽館", "南港", .abstain),
+    ("H12", "討論一下這個案子", "討論", .abstain),
+    ("H13", "質疑的團隊明天到", "質疑", .abstain),
+    ("H14", "才玉的團隊明天到", "才玉", .properName),
+    ("H15", "合約寄給亞婷", "亞婷", .properName),
+    ("H16", "已經完成了", "完成", .commonWord),
+    ("H17", "進行的窗口要換人", "進行", .abstain),
+]
+for c in usageCases { expectUsage(c.0, c.1, c.2, c.3) }
+
+func decideCase(_ text: String, _ spoken: String, _ keyword: String, _ score: Double) -> KeywordDecision {
+    let chars = Array(text)
+    let spokenChars = Array(spoken)
+    guard let start = (0...(chars.count - spokenChars.count)).first(where: {
+        String(chars[$0..<($0 + spokenChars.count)]) == spoken
+    }) else { return .keep }
+    return KeywordUsageClassifier.decide(spoken: spoken, keyword: keyword, score: score,
+                                         text: text, range: start..<(start + spokenChars.count),
+                                         lexicon: moeLexicon).decision
+}
+
+check("score gate blocks a low-similarity candidate",
+      decideCase("把 report 寄給 Kevn", "Kevn", "Kevin", 0.80) == .keep)
+check("name in name slot replaces",
+      decideCase("里奧說明天要交報告", "里奧", "李奧", 1.0) == .replace)
+check("predicate is never rewritten",
+      decideCase("我對這件事有點質疑，先不要簽", "質疑", "知頤", 1.0) == .keep)
+check("idempotent on the canonical spelling",
+      decideCase("知頤說明天要交報告", "知頤", "知頤", 1.0) == .keep)
+check("uncertain case becomes a suggestion, not a rewrite",
+      decideCase("她是他的小蜜", "小蜜", "小米", 0.95) == .suggest)
+
+// Lexicon parsing: first column only, malformed lines skipped, s2t matching.
+let tsvLexicon = KeywordLexicon(tsv: "質疑\tㄓˊ ㄧˊ\tzhí yí\n壞行\n\n威信\tㄨㄟ ㄒㄧㄣˋ\twēi xìn\n")
+check("lexicon reads headwords only", tsvLexicon.count == 2 && tsvLexicon.contains("質疑"))
+check("lexicon matches simplified input", tsvLexicon.contains("质疑"))
+check("lexicon rejects empty and unknown", !tsvLexicon.contains("") && !tsvLexicon.contains("窗口"))
+check("empty lexicon", KeywordLexicon.empty.count == 0)
+
+// Optional: the generated dictionary, when present (not in CI).
+if let path = ProcessInfo.processInfo.environment["AURINK_MOE_TSV"] {
+    let t0 = Date()
+    let loaded = try? KeywordLexicon(tsvContentsOf: URL(fileURLWithPath: path))
+    let ms = Date().timeIntervalSince(t0) * 1000
+    check("MOE lexicon loads", loaded != nil)
+    if let lex = loaded {
+        print(String(format: "MOE lexicon: %d headwords, load %.0fms", lex.count, ms))
+        check("MOE lexicon is the full export", lex.count > 40_000)
+        check("MOE corpus ran against the real headwords", moeLexicon.count == lex.count)
+        check("MOE gap: 窗口 is absent", !lex.contains("窗口"))
+    }
+}
+
 // timing (real measurement on this machine)
 let text = String(repeating: "我今天用聽筆做會議記錄然後整理成文件。", count: 8)
 let t0 = Date()
