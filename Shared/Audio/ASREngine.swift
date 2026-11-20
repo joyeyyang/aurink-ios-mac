@@ -98,7 +98,7 @@ final class SherpaASREngine: ASREngine {
         case .dolphinBaseInt8:
             cfg.model_config.dolphin.model = cstr(dir.appendingPathComponent("model.int8.onnx").path)
             cfg.model_config.tokens = cstr(dir.appendingPathComponent("tokens.txt").path)
-        case .whisperCppSmallQ5, .whisperCppMediumQ5:
+        case .whisperCppSmallQ5, .whisperCppMediumQ5, .whisperCppLargeV3TurboQ5:
             throw ASREngineError.notInstalled   // handled by WhisperASREngine, not sherpa-onnx
         case .whisperSmall:
             cfg.model_config.whisper.encoder = cstr(dir.appendingPathComponent("small-encoder.int8.onnx").path)

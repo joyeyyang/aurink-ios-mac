@@ -23,10 +23,21 @@ final class AurinkPipeline {
     var onFinal: ((String) -> Void)?
     @ObservationIgnored private var inflight: Task<String, Never>?
 
-    /// True while a keyboard-bridge take is in flight: `KeyboardSessionHost`
-    /// writes the history entry itself (with the raw text) in `publish`, so
-    /// `polish.onRecord` must not write a second one for the same take.
-    var historySuppressed = false
+    /// The keyboard bridge, when this process drives one. History ownership
+    /// follows the bridge: while a take driven by the keyboard is in flight,
+    /// `KeyboardSessionHost` writes the record itself (it is the write that is
+    /// guaranteed to run), so this pipeline must not add a second one.
+    /// A plain property, not a sticky flag: a bridge take that dies can no
+    /// longer silence history for every later take in the app.
+    weak var keyboardHost: KeyboardSessionHost?
+
+    /// History record written from the raw transcript as soon as a take ends.
+    /// Polish can take seconds and iOS may suspend the app first, so the words
+    /// must be on disk before the model runs; `polish.onRecord` then fills in
+    /// the polished text on the same record.
+    @ObservationIgnored private var provisionalRecordID: UUID?
+
+    private var historyOwnedByHost: Bool { keyboardHost?.isDrivingSession == true }
 
     /// Call once per recorder, at the app root.
     func attach(_ recorder: RecorderModel) {
@@ -34,15 +45,30 @@ final class AurinkPipeline {
             _ = self?.start(result)
         }
         polish.onRecord = { [weak self] record in
-            guard self?.historySuppressed != true else { return }
-            HistoryStore.shared.add(
-                text: record.polished, raw: record.raw, kind: .plain, duration: record.audioDuration
-            )
+            guard let self, !self.historyOwnedByHost else { return }
+            if let id = self.provisionalRecordID {
+                self.provisionalRecordID = nil
+                HistoryStore.shared.update(id: id, text: record.polished,
+                                           raw: record.raw, duration: record.audioDuration)
+            } else {
+                HistoryStore.shared.add(
+                    text: record.polished, raw: record.raw, kind: .plain, duration: record.audioDuration
+                )
+            }
         }
     }
 
     @discardableResult
     func start(_ result: RecordingResult) -> Task<String, Never> {
+        // Write the raw transcript now. If polish never finishes (app
+        // suspended, model cold), history still has what the user said.
+        provisionalRecordID = nil
+        let raw = result.rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !historyOwnedByHost, !raw.isEmpty {
+            provisionalRecordID = HistoryStore.shared.add(
+                text: raw, raw: raw, kind: .plain, duration: result.duration)?.id
+            AurinkBridge.diag("history", "provisional chars=\(raw.count) id=\(provisionalRecordID?.uuidString.prefix(8) ?? "-")")
+        }
         let task = Task { @MainActor in
             await self.polish.polish(raw: result.rawText, audioDuration: result.duration, candidates: result.candidates)
             let final = self.polish.result?.text ?? result.rawText

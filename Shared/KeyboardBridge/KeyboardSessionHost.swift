@@ -32,6 +32,9 @@ protocol DictationSessionDriver: AnyObject {
     /// Raw ASR text and duration of the most recent take, so the host can
     /// write history (and mark failures) with what was actually said.
     var lastTake: (raw: String, duration: TimeInterval) { get }
+    /// Frames delivered by the current take, -1 when nothing is capturing.
+    /// Used to prove a background take is really receiving audio.
+    var capturedFrames: Int { get }
     /// Fires when a take started for the keyboard ended on its own (trailing
     /// silence, duration ceiling) - there is no `.stop` command to answer, so
     /// the host publishes the text before the keyboard ever asks.
@@ -59,6 +62,8 @@ final class KeyboardSessionHost {
     /// Text of the last take published for the keyboard, so the app's record
     /// tab can tell the user to go back and paste. Cleared when a new take starts.
     private(set) var lastReadyText: String?
+    /// Cancels the 75 s stop watchdog when a stop finishes on its own.
+    private var stopWatchdog: Task<Void, Never>?
 
     init(driver: DictationSessionDriver) {
         self.driver = driver
@@ -119,6 +124,7 @@ final class KeyboardSessionHost {
 
     func deactivate() {
         heartbeat?.cancel(); heartbeat = nil
+        stopWatchdog?.cancel(); stopWatchdog = nil
         refresh?.cancel(); refresh = nil
         commandObserver = nil
         keyboardObserver = nil
@@ -200,17 +206,10 @@ final class KeyboardSessionHost {
 
     private func begin(sessionID: String) async {
         guard !beginning else { return }
-        #if os(iOS) && !AURINK_KEYBOARD
-        // Last line of defence: a queued command or an early URL open can ask
-        // for a take while iOS still has the app in the background, where the
-        // mic either fails ('what') or records silence. Say what happened
-        // instead of producing an empty take.
-        guard UIApplication.shared.applicationState != .background else {
-            AurinkBridge.diag("app.begin", "refused, app in background")
-            fail(sessionID: sessionID, message: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音", code: "bg-mic")
-            return
-        }
-        #endif
+        // A take asked for while the app is in the background is attempted, not
+        // refused: that attempt is what makes the keyboard's "no switching"
+        // flow possible. `verifyBackgroundTake` decides from real frames a
+        // second later, and fails with "bg-mic" so the keyboard can hand over.
         guard activeSession.isEmpty || activeSession == sessionID else {
             AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
             return
@@ -228,6 +227,28 @@ final class KeyboardSessionHost {
         do {
             try await driver.startDictation()
             AurinkBridge.diag("app.rec", "started")
+            // A backgrounded take is only announced once real frames arrived:
+            // iOS can activate the session and feed the tap nothing, and a
+            // premature .recording snapshot made the keyboard show 錄音中 for a
+            // take that could never have words. Staying at .launching also lets
+            // the keyboard's existing "bg-mic while launching" rule hand over
+            // by itself instead of asking for a second tap.
+            #if os(iOS) && !AURINK_KEYBOARD
+            if UIApplication.shared.applicationState == .background {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard activeSession == sessionID else { return }
+                let frames = driver.capturedFrames
+                if frames <= 0 {
+                    AurinkBridge.diag("app.begin", "background take got no frames, handing over")
+                    driver.cancelDictation()
+                    fail(sessionID: sessionID,
+                         message: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音",
+                         code: "bg-mic")
+                    return
+                }
+                AurinkBridge.diag("app.begin", "background take is live, frames=\(frames)")
+            }
+            #endif
             AurinkBridge.writeSnapshot(.init(state: .recording, sessionID: sessionID, startedAt: started))
             keepFresh(sessionID: sessionID, started: started)
         } catch {
@@ -244,12 +265,33 @@ final class KeyboardSessionHost {
         }
         refresh?.cancel()
         AurinkBridge.writeSnapshot(.init(state: .processing, sessionID: sessionID))
+        // Watchdog: a stop that never returns (the app was suspended mid-polish,
+        // or an engine wedged) used to leave the session active forever - the
+        // keyboard spun on 整理中 for minutes and every later take in the app
+        // was treated as keyboard-owned. Fail the session instead of hanging.
+        stopWatchdog?.cancel()
+        stopWatchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 75_000_000_000)
+            guard !Task.isCancelled, let self, self.activeSession == sessionID else { return }
+            AurinkBridge.diag("app.finish", "timed out after 75s, failing session")
+            self.fail(sessionID: sessionID, message: "整理逾時，請再試一次", code: "timeout")
+        }
         do {
             let text = try await driver.stopDictation(reason: reason)
+            stopWatchdog?.cancel()
+            guard activeSession == sessionID else {
+                AurinkBridge.diag("app.finish", "late result dropped (session already ended)")
+                return
+            }
             AurinkBridge.diag("app.rec", "finished chars=\(text.count)")
             activeSession = ""
             publish(text, sessionID: sessionID)
         } catch {
+            stopWatchdog?.cancel()
+            guard activeSession == sessionID else {
+                AurinkBridge.diag("app.finish", "late failure dropped (session already ended)")
+                return
+            }
             AurinkBridge.diag("app.rec", "stop failed: \(error.localizedDescription)")
             fail(sessionID: sessionID, message: "辨識失敗:\(error.localizedDescription)")
         }
@@ -263,8 +305,8 @@ final class KeyboardSessionHost {
         // while the app is still alive (polish.onRecord may never run when the
         // app is suspended mid-polish), so it owns the keyboard-flow record.
         let take = driver.lastTake
-        HistoryStore.shared.add(text: text, raw: take.raw, kind: .plain, duration: take.duration)
-        AurinkPipeline.shared.historySuppressed = false
+        let rec = HistoryStore.shared.add(text: text, raw: take.raw, kind: .plain, duration: take.duration)
+        AurinkBridge.diag("history", "bridge record chars=\(rec?.text.count ?? 0)")
         lastReadyText = text
         AurinkBridge.writeSnapshot(.init(state: .ready, sessionID: sessionID, text: text))
         #if os(iOS)
@@ -277,17 +319,17 @@ final class KeyboardSessionHost {
     private func cancel(sessionID: String) {
         guard activeSession == sessionID else { return }
         refresh?.cancel()
+        stopWatchdog?.cancel()
         driver.cancelDictation()
         activeSession = ""
-        AurinkPipeline.shared.historySuppressed = false
         AurinkBridge.writeSnapshot(.init(state: .idle, sessionID: sessionID))
     }
 
     private func fail(sessionID: String, message: String, code: String? = nil) {
         AurinkBridge.diag("app.fail", message)
         refresh?.cancel()
+        stopWatchdog?.cancel()
         activeSession = ""
-        AurinkPipeline.shared.historySuppressed = false
         // A failed take that still heard words is kept as a failed record, so
         // the raw text is not lost.
         let take = driver.lastTake

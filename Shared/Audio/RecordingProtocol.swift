@@ -54,6 +54,11 @@ protocol RecordingControlling: AnyObject {
     /// The words recognised so far in the open take. Empty with the stub
     /// engine; the sherpa-onnx bridge fills it from the engine's partials.
     var partialText: String { get }
+    /// Frames the input tap has delivered since the take started, -1 when no
+    /// capture is open. Zero after a second means iOS is not feeding this
+    /// process the microphone (the background-take probe), which is a
+    /// different failure from "the user said nothing".
+    var capturedFrames: Int { get }
     /// The most recent finished take.
     var lastResult: RecordingResult? { get }
     /// Called once per finished take, on the main actor, after `lastResult`

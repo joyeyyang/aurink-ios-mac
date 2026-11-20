@@ -83,14 +83,14 @@ struct RootView: View {
                     // up spinning in 整理中.
                     guard !raw.isEmpty else { return raw }
                     #if os(iOS)
-                    // Model polish only runs on screen. iOS refuses GPU work to
-                    // a background app, and the CPU fallback would be loading a
-                    // 2 GB model while the app is about to be suspended - the
-                    // keyboard would wait for a text that never comes. The raw
-                    // transcript lands at the cursor instead.
+                    // A keyboard take can finish while the app is in the
+                    // background (the no-switching flow). Polish still runs:
+                    // LlamaCppBridge loads the model CPU-only there, since iOS
+                    // refuses background GPU work. The bridge's own timeout and
+                    // the 75 s finish watchdog bound the wait, and an empty
+                    // result falls back to the raw transcript below.
                     if UIApplication.shared.applicationState == .background {
-                        AurinkBridge.diag("app.polish", "backgrounded, using raw text")
-                        return raw
+                        AurinkBridge.diag("app.polish", "backgrounded, CPU-only polish")
                     }
                     #endif
                     // If the pipeline produced nothing (model not loaded, polish
@@ -101,6 +101,9 @@ struct RootView: View {
                 }))
             host.activate()
             keyboardHost = host
+            // History ownership follows the bridge: while it drives a take the
+            // host writes the record, otherwise the pipeline does.
+            AurinkPipeline.shared.keyboardHost = host
             // Diagnostic probe: `-aurinkFakeHandoff YES` leaves a handoff the way
             // the keyboard does, so the pickup path can be checked on the phone
             // without tapping a keyboard extension.
@@ -203,12 +206,15 @@ struct RootView: View {
                     keyboardHost?.handleQueuedCommandIfAny()
                 }
             } else if model.isRecording {
-                // Leaving the app mid-take: iOS cuts the microphone and no
-                // .stop will ever arrive from the keyboard, so the take would
-                // hang forever. End it here and publish - never cancel.
                 if let host = keyboardHost, host.isDrivingSession {
-                    host.finishActiveSession(reason: "app left foreground")
+                    // A keyboard take keeps running in the background: that is
+                    // the no-switching flow. The host checks real frames and
+                    // fails with "bg-mic" if iOS stopped feeding the tap, so
+                    // nothing hangs waiting for a microphone that is gone.
+                    AurinkBridge.diag("app.rec", "backgrounded mid-take, keeping keyboard take")
                 } else {
+                    // The app's own take: leaving means no .stop can arrive, so
+                    // end it here and publish - never cancel.
                     model.stop(reason: "app left foreground")
                 }
             }

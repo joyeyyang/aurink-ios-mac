@@ -9,6 +9,7 @@ enum ASRModelKind: String, CaseIterable, Sendable {
     case whisperSmall            // sherpa-onnx Whisper (int8 onnx), not used by default
     case whisperCppSmallQ5       // whisper.cpp ggml-small-q5_1, selected for on-phone ASR
     case whisperCppMediumQ5      // whisper.cpp ggml-medium-q5_0, more accurate but slower
+    case whisperCppLargeV3TurboQ5 // whisper.cpp ggml-large-v3-turbo-q5_0, best accuracy, slowest
 
     static let defaultsKey = "asrModelKind"
 
@@ -24,11 +25,15 @@ enum ASRModelKind: String, CaseIterable, Sendable {
         case .whisperSmall: return ["small-encoder.int8.onnx", "small-decoder.int8.onnx", "small-tokens.txt"]
         case .whisperCppSmallQ5: return ["ggml-small-q5_1.bin"]
         case .whisperCppMediumQ5: return ["ggml-medium-q5_0.bin"]
+        case .whisperCppLargeV3TurboQ5: return ["ggml-large-v3-turbo-q5_0.bin"]
         }
     }
 
-    /// True for the whisper.cpp ggml tiers (small/medium), which WhisperASREngine handles.
-    var isWhisperCpp: Bool { self == .whisperCppSmallQ5 || self == .whisperCppMediumQ5 }
+    /// True for the whisper.cpp ggml tiers (small/medium/large-v3-turbo), which
+    /// WhisperASREngine handles.
+    var isWhisperCpp: Bool {
+        self == .whisperCppSmallQ5 || self == .whisperCppMediumQ5 || self == .whisperCppLargeV3TurboQ5
+    }
 
     /// The kind whose PRIMARY model file this catalog spec downloads (dolphin's
     /// tokens row maps to nothing, so selection controls land on the model row).

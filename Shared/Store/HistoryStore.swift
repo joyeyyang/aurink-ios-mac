@@ -67,6 +67,20 @@ final class HistoryStore {
         return rec
     }
 
+    /// Rewrites an existing record in place. The provisional entry written from
+    /// the raw transcript gets its polished text (and duration) here; an id that
+    /// was deleted meanwhile is ignored.
+    func update(id: UUID, text: String, raw: String? = nil,
+                duration: TimeInterval? = nil, failed: Bool? = nil) {
+        guard let i = records.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { records[i].text = trimmed }
+        if let raw { records[i].raw = raw }
+        if let duration { records[i].duration = duration }
+        if let failed { records[i].failed = failed }
+        save()
+    }
+
     func delete(_ id: UUID) {
         records.removeAll { $0.id == id }
         save()

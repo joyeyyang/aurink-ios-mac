@@ -124,16 +124,23 @@ final class MacZeroSwitch {
             MacZeroSwitch.shared.hotkeyDriven = false
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
+            // Never let a rule-fallback look like a polished result: the panel
+            // says which engine ran, and why the model did not.
+            let caveat = AurinkPipeline.shared.polish.result?.usedFallback == true
+                ? (AurinkPipeline.shared.polish.result?.caveat ?? "規則潤飾 · 模型未執行")
+                : nil
+            AurinkBridge.diag("polish",
+                              "mac final engine=\(AurinkPipeline.shared.polish.result?.engineName ?? "-") fallback=\(AurinkPipeline.shared.polish.result?.usedFallback == true) caveat=\(caveat ?? "-")")
             guard fromHotkey else {
                 // Recorded from the app itself: the text is already on screen,
                 // so the panel only confirms the take finished.
-                MacFloatingPanel.shared.showResult(trimmed, note: nil)
+                MacFloatingPanel.shared.showResult(trimmed, note: caveat)
                 return
             }
             guard SettingsStore.shared.autoPaste else {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(trimmed, forType: .string)
-                MacFloatingPanel.shared.showResult(trimmed, note: "已複製 · 自動貼上已關閉")
+                MacFloatingPanel.shared.showResult(trimmed, note: caveat ?? "已複製 · 自動貼上已關閉")
                 return
             }
             // Say what actually happened: a silent fallback to the clipboard
@@ -141,7 +148,7 @@ final class MacZeroSwitch {
             Task {
                 switch await MacPaster.paste(trimmed) {
                 case .pasted:
-                    MacFloatingPanel.shared.showResult(trimmed, note: "已貼到游標處")
+                    MacFloatingPanel.shared.showResult(trimmed, note: caveat ?? "已貼到游標處")
                 case .needsAccessibility:
                     MacFloatingPanel.shared.showResult(
                         trimmed,

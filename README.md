@@ -33,4 +33,12 @@ Fonts are system fonts (serif design for the 聽 glyph and headings, monospaced 
 4. Keyboard: Settings > General > Keyboard > Keyboards > Add New Keyboard > Aurink.
 5. Polish model: download a GGUF from 設定 → 模型, and keep 用模型潤飾 on.
 
+## Keyboard that does not switch apps
+
+Apple's App Extension Programming Guide is explicit: a custom keyboard has no access to the microphone, so recording always happens in the containing app. Aurink therefore keeps the app resident (設定 → 保持待命, on by default) with an armed audio session, and the keyboard sends a start command instead of opening the app.
+
+* With the app alive in the background, a take runs entirely there: no app switch, no notification. Because iOS refuses background GPU work, polish runs CPU-only and takes longer; the raw transcript is published if it cannot finish.
+* The app cannot trust a background microphone, so the bridge only announces a take after 1.5 s of real audio frames. If none arrive it fails with `bg-mic` and the keyboard falls back to the handoff automatically, once, without a blank take.
+* If the app was killed by the system, one trip to Aurink is unavoidable: a keyboard extension cannot launch or wake its containing app.
+
 CI: `build.yml` (run it from the Actions tab) compiles both schemes on a macOS runner without signing. `icons.yml` writes the app icon PNGs from `icons/*.b64` into the asset catalogs.

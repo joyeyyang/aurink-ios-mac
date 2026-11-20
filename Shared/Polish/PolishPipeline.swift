@@ -204,6 +204,11 @@ final class PolishModel {
         do {
             var result = try await engine.polish(request)
             timings.polishMs = result.elapsed * 1000
+            // One line per run: which engine actually produced the text. This is
+            // how a silent rule-fallback (model missing, engine not linked) is
+            // told apart from a model that ran, without a debugger.
+            AurinkBridge.diag("polish",
+                              "engine=\(result.engineName) fallback=\(result.usedFallback) ms=\(Int(result.elapsed * 1000)) chars=\(result.text.count)")
             // Say why the model did not run: rule polish only tidies, it never
             // rewrites, and silently showing "規則潤飾" made that look like a bug.
             if result.usedFallback, result.caveat == nil, case .refine = mode {

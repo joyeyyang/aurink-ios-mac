@@ -66,15 +66,15 @@ final class MicCapture {
     func start(keepAlive: Bool = false) throws {
         countLock.lock(); _capturedFrames = 0; countLock.unlock()
         #if os(iOS) && !AURINK_KEYBOARD
-        // A backgrounded app has no microphone, armed session or not. Verified
-        // on iOS 26: the engine either fails with 'what' (2003329396) or starts
-        // and then delivers silence, which reached ASR as a "successful" take
-        // that recognised nothing. Refusing up front is what lets the keyboard
-        // hand the take to the app while it is on screen.
-        guard UIApplication.shared.applicationState != .background else {
-            AurinkBridge.diag("mic", "refused: app in background")
-            throw CaptureError.background
-        }
+        // Open it even while backgrounded: an app that holds the `audio`
+        // background mode and an active session (StandbyAudio) is documented to
+        // keep recording. Some iOS builds still start the engine and feed it
+        // silence, so the attempt is never trusted on its own - after a second
+        // `KeyboardSessionHost` checks `capturedFrames` and fails the take with
+        // code "bg-mic" when nothing arrived. Judging by real frames is what
+        // makes a zero-switching take possible without lying to the user when
+        // the platform refuses.
+        AurinkBridge.diag("mic", "start appState=\(UIApplication.shared.applicationState == .background ? "background" : "foreground")")
         #endif
         #if os(iOS)
         // Always configure and activate here. Trusting a previously "armed"

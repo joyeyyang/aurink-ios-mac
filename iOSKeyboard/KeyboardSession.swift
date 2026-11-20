@@ -89,12 +89,30 @@ final class KeyboardSession: ObservableObject {
             }
             return
         }
-        // iOS gives a background app no microphone. Asking anyway cost the user
-        // a dead take: the engine either failed with 'what' (2003329396) or
-        // started and delivered silence, which looked like a recording that
-        // recognised nothing. Recording has to happen on screen, so hand the
-        // request over instead of pretending we can record here.
-        AurinkBridge.diag("kb.start", "app not foreground, handoff")
+        // The app is alive but in the background. Ask it to record anyway: an
+        // app holding the `audio` background mode with an armed session can be
+        // fed the microphone, and when it is, the take never leaves this
+        // keyboard - no app switch, no notification. The app proves it with
+        // real frames a second in and fails with "bg-mic" if iOS refused, so a
+        // silent take is never published.
+        if AurinkBridge.appIsAlive() {
+            AurinkBridge.diag("kb.start", "app alive in background, command sent")
+            AurinkBridge.send(.start, sessionID: sessionID)
+            launchTimeout?.cancel()
+            launchTimeout = Task { [weak self] in
+                // A suspended app never hears the Darwin note. Four seconds is
+                // long enough for a live one to open the mic; after that the
+                // handoff is the only path left.
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let self, !Task.isCancelled, self.state == .launching else { return }
+                AurinkBridge.diag("kb.start", "no answer in background, handoff")
+                self.handOffToApp()
+            }
+            return
+        }
+        // Not running at all: iOS gives a keyboard neither the mic nor the right
+        // to open its app, so leave the request for the app and say what to do.
+        AurinkBridge.diag("kb.start", "app not running, handoff")
         handOffToApp()
     }
 

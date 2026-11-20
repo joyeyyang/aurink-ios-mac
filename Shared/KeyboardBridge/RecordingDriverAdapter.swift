@@ -25,11 +25,11 @@ final class RecordingDriverAdapter: DictationSessionDriver {
         (recorder.lastResult?.rawText ?? "", recorder.lastResult?.duration ?? 0)
     }
 
+    var capturedFrames: Int { recorder.capturedFrames }
+
     func startDictation() async throws {
-        // The host writes the history entry for bridge takes (it is the write
-        // that is guaranteed to run), so the normal polish.onRecord path must
-        // not write a second one.
-        AurinkPipeline.shared.historySuppressed = true
+        // History is owned by the host for bridge takes (see
+        // AurinkPipeline.historyOwnedByHost), so nothing to flag here.
         previousOnResult = recorder.onResult
         recorder.onResult = { [weak self] result in
             guard let self else { return }

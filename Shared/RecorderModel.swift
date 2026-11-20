@@ -36,6 +36,11 @@ final class RecorderModel {
 
     var isRecording: Bool { phase == .recording }
 
+    /// Frames delivered by the open input tap (-1 when nothing is capturing).
+    /// The keyboard bridge reads this a second into a background take to tell
+    /// a real recording from an armed session iOS never fed.
+    var capturedFrames: Int { mic?.capturedFrames ?? -1 }
+
     // MARK: knobs (slice E binds these into settings)
 
     /// Auto-stop after `silenceStopSeconds` of quiet once `minSpeech` was said.
@@ -111,6 +116,11 @@ final class RecorderModel {
         level = 0
         peakLevel = 0
         partialText = ""
+        // Drop the previous take's result. `lastTake` is read when a take
+        // FAILS, where there is no result of its own - keeping the old one
+        // meant a failed background take wrote the previous take's words to
+        // history as a second, duplicate entry.
+        lastResult = nil
         Task { @MainActor in
             let granted = await Self.requestMicPermission()
             // cancel() may have run while the prompt was up.
