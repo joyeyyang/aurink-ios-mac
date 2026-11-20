@@ -314,8 +314,14 @@ static char *generateLocked(const char *model_path,
     cp.n_ctx = static_cast<uint32_t>(ctxTokens);
     // 512 is the measured sweet spot. Letting the batch grow with the prompt
     // halves decode speed (32 tok/s -> 14 tok/s here) for no prefill win, and
-    // decode is the part the user waits on.
-    const int batch = n < 512 ? (n < 64 ? 64 : n) : 512;
+    // decode is the part the user waits on. AURINK_LLAMA_BATCH is a bench knob
+    // for measuring the prefill side on a device without rebuilding the app.
+    static const int batchCap = []() {
+        const char *env = std::getenv("AURINK_LLAMA_BATCH");
+        const int v = env != nullptr ? std::atoi(env) : 0;
+        return v >= 64 ? v : 512;
+    }();
+    const int batch = n < batchCap ? (n < 64 ? 64 : n) : batchCap;
     cp.n_batch = static_cast<uint32_t>(batch);
     cp.n_ubatch = static_cast<uint32_t>(batch);
     const unsigned hw = std::thread::hardware_concurrency();

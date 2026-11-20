@@ -19,12 +19,7 @@ struct ModelSpec: Identifiable, Hashable {
 
 /// Models and sizes come from hushkey's models/manifest.json (download = true entries, plus the LLM choices).
 enum ModelCatalog {
-    /// The tier a fresh install uses for polish. Measured on the same prompt
-    /// (252-261 tokens) and three dictations: the Light 0.8B returned the text
-    /// in 2.0-2.3 s, the Pro 2B in 4.0-5.0 s, and the 2B dropped a detail
-    /// ("記得帶名片") on one of them. The bigger tier stays selectable for
-    /// users who want it, but it is not the default for dictation.
-    static let defaultLLMID = "llm-qwen3.5-0.8b-q4-k-m"
+    static let defaultLLMID = "llm-qwen3.5-2b-q4-k-m"
 
     /// Folder (under asr/) of the speech model in use. Mirrors ASRModelKind.current (same UserDefaults key).
     static var asrFolder: String {
