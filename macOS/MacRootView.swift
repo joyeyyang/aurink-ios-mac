@@ -55,7 +55,16 @@ struct MacRootView: View {
             Group {
                 switch tab {
                 case .record: RecordingScreen(model: model, hint: "⌥ Space", onStop: { tab = .result })
-                case .result: ResultScreen(model: AurinkPipeline.shared.polish, onAction: { _ in tab = .record })
+                case .result: ResultScreen(
+                    model: AurinkPipeline.shared.polish,
+                    onAction: { _ in tab = .record },
+                    onPaste: { text in
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(text, forType: .string)
+                        _ = await MacPaster.paste(text)
+                    }
+                )
                 case .history: HistoryScreen()
                 case .meeting: MeetingScreen()
                 case .settings: SettingsScreen()

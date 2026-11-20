@@ -9,9 +9,21 @@ import SwiftUI
 struct ResultScreen: View {
     var model: PolishModel? = nil
     /// Called after an action: 0=貼上, 1=複製, 2=重錄.
+    /// On Mac, provide `onPaste` to paste at cursor via Accessibility.
     var onAction: (Int) -> Void = { _ in }
+    /// Optional: on Mac, call this to paste at the cursor position (uses Accessibility).
+    /// If nil, falls back to copying to clipboard only.
+    var onPaste: ((String) async -> Void)? = nil
     @State private var english = false
     @State private var copied = false
+    @Environment(\.openURL) private var openURL
+    
+    // Detect if running on Mac (for paste-at-cursor behavior)
+    #if canImport(AppKit) && !targetEnvironment(macCatalyst)
+    private let isMac = true
+    #else
+    private let isMac = false
+    #endif
 
     var body: some View {
         if let model {
@@ -164,14 +176,26 @@ struct ResultScreen: View {
         VStack(spacing: 6) {
             InkButtonRow(titles: english ? ["Paste ⌘V", copied ? "Copied" : "Copy", "Retry"] : ["貼上 ⌘V", copied ? "已複製" : "複製", "重錄"]) { i in
                 switch i {
-                case 0, 1:
+                case 0: // 貼上 / Paste
+                    if !text.isEmpty {
+                        if isMac, let onPaste {
+                            Task { await onPaste(text) }
+                        } else {
+                            // iOS or no paste handler: just copy to clipboard
+                            Clipboard.set(text)
+                        }
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    }
+                    onAction(i)
+                case 1: // 複製 / Copy
                     if !text.isEmpty {
                         Clipboard.set(text)
                         copied = true
                         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
                     }
                     onAction(i)
-                default:
+                default: // 重錄 / Retry
                     onAction(i)
                 }
             }
