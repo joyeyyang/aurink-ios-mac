@@ -41,7 +41,7 @@ final class MeetingController {
         consumer = Task { [weak self] in
             for await c in f.stream { self?.ingest(c) }
         }
-        resume()
+        Task { await resume() }
         if !demo {
             let audio = MeetingAudio()
             self.audio = audio
@@ -81,9 +81,9 @@ final class MeetingController {
         elapsed = banked
     }
 
-    func resume() {
+    func resume() async {
         guard session != nil, !running else { return }
-        do { try audio?.resume() } catch { self.error = "麥克風重新啟動失敗:\(error.localizedDescription)" }
+        do { try await audio?.resume() } catch { self.error = "麥克風重新啟動失敗:\(error.localizedDescription)" }
         resumedAt = Date()
         running = true
         ticker?.cancel()
@@ -260,7 +260,7 @@ final class MeetingAudio: @unchecked Sendable {
         lock.unlock()
         let mic = MicCapture()
         mic.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .mic) }
-        try mic.start(keepAlive: true)
+        try await mic.start(keepAlive: true)
         lock.lock()
         self.mic = mic
         lock.unlock()
@@ -308,14 +308,14 @@ final class MeetingAudio: @unchecked Sendable {
         #endif
     }
 
-    func resume() throws {
+    func resume() async throws {
         lock.lock()
         let already = mic != nil
         lock.unlock()
         guard !already else { return }
         let m = MicCapture()
         m.onSamples = { [weak self] chunk in self?.ingest(chunk, from: .mic) }
-        try m.start(keepAlive: true)
+        try await m.start(keepAlive: true)
         lock.lock()
         mic = m
         lock.unlock()

@@ -63,7 +63,7 @@ final class MicCapture {
     /// `keepAlive` leaves the iOS audio session active on stop — meeting mode's
     /// long recordings live inside other apps' playback and must not tear the
     /// session down between segments. Ordinary dictation leaves it false.
-    func start(keepAlive: Bool = false) throws {
+    func start(keepAlive: Bool = false) async throws {
         countLock.lock(); _capturedFrames = 0; countLock.unlock()
         #if os(iOS) && !AURINK_KEYBOARD
         // Open it even while backgrounded: an app that holds the `audio`
@@ -79,24 +79,19 @@ final class MicCapture {
         #if os(iOS)
         // Foreground takes always configure and activate here: trusting a
         // previously "armed" session without checking was wrong, because
-        // standby's reassert can fail and leave the session inactive. Background
-        // takes are the exception below (see `reuseArmed`).
+        // standby's reassert can fail and leave the session inactive.
         let session = AVAudioSession.sharedInstance()
-        // A background take reuses the session standby already holds. Calling
-        // setCategory/setActive from the background throws '!act' (560557684)
-        // and tears the session down - which also kills the silent loop that
-        // keeps this process alive. Measured on iOS 26.5: a take started on
-        // screen kept delivering frames after the app was backgrounded, but a
-        // fresh activation from the background was refused.
-        var reuseArmed = false
         #if !AURINK_KEYBOARD
-        reuseArmed = UIApplication.shared.applicationState == .background
-            && StandbyAudio.shared.inputReady
-            && session.category == .playAndRecord
+        if UIApplication.shared.applicationState == .background {
+            // Background takes must not try to reuse the armed session:
+            // it corrupts the audio session (error 2003329396 'what') and
+            // kills the silent loop that keeps the process alive.
+            // Fail fast with bg-mic so the keyboard handoff path is used.
+            AurinkBridge.diag("mic", "background take refused (bg-mic)")
+            throw CaptureError.background
+        }
         #endif
-        if reuseArmed {
-            AurinkBridge.diag("mic", "reusing armed standby session (background take)")
-        } else if keepAlive {
+        if keepAlive {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         } else {
@@ -106,18 +101,16 @@ final class MicCapture {
             try session.setCategory(.playAndRecord, mode: .measurement,
                                     options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         }
-        if !reuseArmed {
-            do {
-                try session.setActive(true, options: .notifyOthersOnDeactivation)
-            } catch {
-                // A session left active in a different shape (the silent standby
-                // loop, or an interruption that never reported its end) can refuse
-                // a plain activate. One explicit round normally clears it, and if it
-                // does not, the caller gets the real error instead of a fake start.
-                AurinkBridge.diag("mic", "activate failed: \(error.localizedDescription), retrying")
-                try? session.setActive(false, options: .notifyOthersOnDeactivation)
-                try session.setActive(true, options: .notifyOthersOnDeactivation)
-            }
+        do {
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        } catch {
+            // A session left active in a different shape (the silent standby
+            // loop, or an interruption that never reported its end) can refuse
+            // a plain activate. One explicit round normally clears it, and if it
+            // does not, the caller gets the real error instead of a fake start.
+            AurinkBridge.diag("mic", "activate failed: \(error.localizedDescription), retrying")
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
         }
         AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
         #endif
@@ -159,16 +152,36 @@ final class MicCapture {
         }
 
         engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            // 'what' (2003329396) is what a backgrounded app gets: the engine
-            // has no usable input format because iOS does not hand a
-            // background app a microphone. Log enough to tell that apart from
-            // a real hardware problem.
-            let ns = error as NSError
-            AurinkBridge.diag("mic", "engine start failed: \(ns.domain) \(ns.code) inFmt=\(Int(format.sampleRate))x\(Int(format.channelCount))")
-            throw error
+        // Some iOS builds fail the first engine.start() with 'what' (2003329396)
+        // even in the foreground when the audio session was just activated.
+        // Retry once after a brief settle; if it still fails, surface the error.
+        var lastError: Error?
+        for attempt in 1...2 {
+            do {
+                try engine.start()
+                // Verify the input tap is actually receiving data.
+                // Give it a moment for the first callback to fire.
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                let frames = capturedFrames
+                if frames > 0 {
+                    AurinkBridge.diag("mic", "engine started, frames=\(frames) (attempt \(attempt))")
+                    break
+                }
+                AurinkBridge.diag("mic", "engine started but 0 frames, retrying… (attempt \(attempt))")
+                engine.stop()
+                lastError = NSError(domain: "MicCapture", code: -1, userInfo: [NSLocalizedDescriptionKey: "engine started but no input frames"])
+            } catch {
+                let ns = error as NSError
+                AurinkBridge.diag("mic", "engine start failed: \(ns.domain) \(ns.code) inFmt=\(Int(format.sampleRate))x\(Int(format.channelCount)) (attempt \(attempt))")
+                lastError = error
+                if attempt == 1 {
+                    engine.stop()
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                }
+            }
+        }
+        if capturedFrames == 0, let err = lastError {
+            throw err
         }
     }
 

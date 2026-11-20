@@ -182,7 +182,7 @@ struct MeetingView: View {
                     }
                     barButton("新會議") { model.end(save: true); tab = 0 }
                 } else {
-                    barButton(model.running ? "暫停" : "繼續") { model.running ? model.pause() : model.resume() }
+                    barButton(model.running ? "暫停" : "繼續") { model.running ? model.pause() : { Task { await model.resume() } }() }
                     barButton("結束並整理") { Task { await model.finish(); tab = 1 } }
                 }
             } else {

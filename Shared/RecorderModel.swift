@@ -145,6 +145,21 @@ final class RecorderModel {
             AurinkBridge.diag("rec.stop", "ignored, not recording (reason=\(reason))")
             return
         }
+        // Ignore stops that arrive within 500 ms of start – prevents the
+        // handoff race where the keyboard's refresh() fires a stop the
+        // moment it sees .recording (1 ms after start in the log).
+        if Date().timeIntervalSince(startedAt ?? Date()) < 0.5 {
+            AurinkBridge.diag("rec.stop", "ignored (too early) reason=\(reason.isEmpty ? "user" : reason) elapsed=\(String(format: "%.3f", elapsed))s")
+            return
+        }
+        // Fail fast if no voice was detected (peak too low) within the first
+        // second of recording. Prevents spending 25 s on ASR for silence.
+        if elapsed < 1.0 && peakLevel < 0.01 {
+            AurinkBridge.diag("rec.stop", "no voice detected (peak=\(String(format: "%.2f", peakLevel)) elapsed=\(String(format: "%.2f", elapsed))s)")
+            phase = .failed("沒有收到聲音，請再說一次")
+            endCapture()
+            return
+        }
         AurinkBridge.diag("rec.stop", "reason=\(reason.isEmpty ? "user" : reason) frames=\(mic?.capturedFrames ?? -1) peak=\(String(format: "%.2f", peakLevel)) elapsed=\(String(format: "%.1f", elapsed))s")
         endCapture()
         phase = .transcribing
@@ -217,11 +232,11 @@ final class RecorderModel {
                 // The take continues: the audio and WAV are still real, only
                 // the transcript will be empty. Surfaced as empty rawText.
             }
-            Task { @MainActor in self?.startCapture(engine: engine) }
+            Task { @MainActor in await self?.startCapture(engine: engine) }
         }
     }
 
-    private func startCapture(engine: any ASREngine) {
+    private func startCapture(engine: any ASREngine) async {
         // cancel() or a failure may have run while the model was loading.
         guard phase == .preparing else { return }
         // The microphone is opened here and closed when the take ends: it is
@@ -231,7 +246,7 @@ final class RecorderModel {
         // iOS refuses a fresh input activation from the background.)
         let mic = MicCapture()
         do {
-            try mic.start()
+            try await mic.start()
         } catch {
             AurinkBridge.diag("rec.mic", "start failed: \(error.localizedDescription)")
             phase = .failed(error.localizedDescription)

@@ -21,6 +21,7 @@ final class KeyboardSession: ObservableObject {
     private var clock: Timer?
     private var poll: Timer?
     private var launchTimeout: Task<Void, Never>?
+    private var recordingStartedAt: Date?
 
     func attach() {
         // Tell the app the keyboard is on screen; if it is alive it prewarms
@@ -64,6 +65,12 @@ final class KeyboardSession: ObservableObject {
             AurinkBridge.send(.cancel, sessionID: sessionID)
             state = .idle; message = nil
         case .recording:
+            // Ignore taps within 500 ms of entering recording – prevents
+            // the handoff race where refresh() fires a stop 1 ms after start.
+            if let t = recordingStartedAt, Date().timeIntervalSince(t) < 0.5 {
+                AurinkBridge.diag("kb.tap", "ignored stop (too early, elapsed=\(Date().timeIntervalSince(t))s)")
+                return
+            }
             AurinkBridge.send(.stop, sessionID: sessionID)
             state = .processing; message = nil
         case .processing:
@@ -84,13 +91,11 @@ final class KeyboardSession: ObservableObject {
             return
         }
 
-        // Always jump to the app so recording happens in the foreground
-        // (reliable). Write handoff + command so Aurink starts as soon as it
-        // arrives, and open it right away; the system back button in the status
-        // bar lets the user return to the previous app after speaking.
-        AurinkBridge.diag("kb.start", "jumping to app")
+        // App is not on screen: use handoff path only. Do NOT send .start here
+        // because the app will pick up the handoff when it comes to foreground
+        // and start itself. Sending both causes duplicate begin() calls.
+        AurinkBridge.diag("kb.start", "jumping to app via handoff")
         AurinkBridge.writeHandoff(sessionID: sessionID)
-        AurinkBridge.send(.start, sessionID: sessionID)
         if let url = AurinkBridge.dictationURL(sessionID: sessionID) { _ = openURL(url) }
         requestHandoffNotification(sessionID: sessionID)
         message = "正在開啟 Aurink…"
@@ -167,7 +172,12 @@ final class KeyboardSession: ObservableObject {
         switch snap.state {
         case .recording:
             launchTimeout?.cancel()
-            if state != .recording { AurinkBridge.diag("kb.snap", "recording"); message = nil; startClock(from: snap.startedAt ?? Date()) }
+            if state != .recording {
+                AurinkBridge.diag("kb.snap", "recording")
+                message = nil
+                startClock(from: snap.startedAt ?? Date())
+                recordingStartedAt = Date()
+            }
             state = .recording
         case .processing:
             stopClock(); state = .processing
@@ -192,7 +202,7 @@ final class KeyboardSession: ObservableObject {
             }
             state = .failed; message = snap.errorMessage ?? "出了點問題"
         case .idle:
-            if state == .recording || state == .processing { stopClock(); state = .idle }
+            if state == .recording || state == .processing { stopClock(); recordingStartedAt = nil; state = .idle }
         case .launching:
             break
         }

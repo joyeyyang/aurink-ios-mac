@@ -210,17 +210,10 @@ final class KeyboardSessionHost {
 
     private func begin(sessionID: String) async {
         guard !beginning else { return }
-        // A take asked for while the app is in the background is attempted, not
-        // refused: that attempt is what makes the keyboard's "no switching"
-        // flow possible. `verifyBackgroundTake` decides from real frames a
-        // second later, and fails with "bg-mic" so the keyboard can hand over.
         guard activeSession.isEmpty || activeSession == sessionID else {
             AurinkBridge.diag("app.begin", "busy with \(activeSession.prefix(8)), ignoring \(sessionID.prefix(8))")
             return
         }
-        // The `/dictate` URL, the scene-phase handoff and a queued command can
-        // all name the same session within a second. Starting the recorder twice
-        // would leave two takes running on one microphone.
         beginning = true
         defer { beginning = false }
         activeSession = sessionID
@@ -228,31 +221,33 @@ final class KeyboardSessionHost {
         let started = Date()
         AurinkBridge.writeSnapshot(.init(state: .launching, sessionID: sessionID, startedAt: started))
         AurinkBridge.diag("app.begin", "session=\(sessionID.prefix(8))")
+
+        #if os(iOS) && !AURINK_KEYBOARD
+        // If a start command arrives while the app is backgrounded, wait for
+        // the scene to become active (the openURL / handoff will bring it
+        // forward). The handoff path already consumes the command, so this
+        // is only for queued commands that fire before the scene phase flips.
+        if UIApplication.shared.applicationState == .background {
+            AurinkBridge.diag("app.begin", "background, waiting for foreground")
+            // Wait up to 10 s for the app to come to foreground.
+            for _ in 0..<100 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if UIApplication.shared.applicationState != .background { break }
+            }
+            if UIApplication.shared.applicationState == .background {
+                // Still background: give up and fail with bg-mic so keyboard
+                // shows the handoff notification / instruction.
+                fail(sessionID: sessionID,
+                     message: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音",
+                     code: "bg-mic")
+                return
+            }
+        }
+        #endif
+
         do {
             try await driver.startDictation()
             AurinkBridge.diag("app.rec", "started")
-            // A backgrounded take is only announced once real frames arrived:
-            // iOS can activate the session and feed the tap nothing, and a
-            // premature .recording snapshot made the keyboard show 錄音中 for a
-            // take that could never have words. Staying at .launching also lets
-            // the keyboard's existing "bg-mic while launching" rule hand over
-            // by itself instead of asking for a second tap.
-            #if os(iOS) && !AURINK_KEYBOARD
-            if UIApplication.shared.applicationState == .background {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                guard activeSession == sessionID else { return }
-                let frames = driver.capturedFrames
-                if frames <= 0 {
-                    AurinkBridge.diag("app.begin", "background take got no frames, handing over")
-                    driver.cancelDictation()
-                    fail(sessionID: sessionID,
-                         message: "iOS 不讓背景 App 錄音，請切到 Aurink 錄音",
-                         code: "bg-mic")
-                    return
-                }
-                AurinkBridge.diag("app.begin", "background take is live, frames=\(frames)")
-            }
-            #endif
             AurinkBridge.writeSnapshot(.init(state: .recording, sessionID: sessionID, startedAt: started))
             keepFresh(sessionID: sessionID, started: started)
         } catch {
