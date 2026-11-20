@@ -32,13 +32,14 @@ double msSince(std::chrono::steady_clock::time_point start) {
 // Port of the warm bridge that used to live in LlamaCppBridge.swift. The model
 // stays mapped between calls; the inference context is created per call.
 //
-// Contexts are NOT reused across calls: the catalog models are hybrid
-// (transformer + recurrent layers), and a recurrent state cannot be rewound to
-// an arbitrary prefix, so prompt caching of the shared system prompt is
-// impossible here - measured: `llama_memory_seq_rm` returns false at the shared
-// boundary and the next decode would sample from a corrupted state. The win
-// would have been ~600 fewer prefill tokens per take; it is not available on
-// these models.
+// Contexts are not reused across calls: the catalog models are hybrid
+// (transformer + recurrent layers) and a recurrent state cannot be rewound to an
+// arbitrary position (`llama_memory_seq_rm` fails at the shared boundary). What
+// DOES work is save/restore: the shared chat prefix (system prompt + worked
+// pairs, ~600 tokens) is evaluated once, its sequence state is copied out, and
+// later calls restore that state and only prefill the new user turn. The prompt
+// itself is untouched - it is the distribution this model was trained on - and
+// the ~2.3 s prefill it used to cost is gone.
 
 namespace {
 
@@ -54,6 +55,17 @@ bool g_gpuDisabled = false;
 bool g_forceCPU = false;
 /// Whether the resident model was loaded with GPU layers.
 bool g_modelUsedGPU = false;
+
+/// Sequence state at the end of the shared chat prefix. Valid only for the
+/// model, prefix tokens and context size it was captured with.
+struct PrefixState {
+    std::string modelPath;
+    std::vector<llama_token> tokens;
+    std::vector<uint8_t> data;
+    int nCtx = 0;
+    bool valid = false;
+};
+PrefixState g_prefix;
 
 void setError(char **error, const std::string &message) {
     if (error == nullptr) { return; }
@@ -158,6 +170,7 @@ void dropModel() {
     }
     g_modelPath.clear();
     g_modelUsedGPU = false;
+    g_prefix = PrefixState{};
 }
 
 // ggml's Metal devices assert on process exit if a model is still resident
@@ -168,6 +181,27 @@ void unloadAtExit() {
     g_lock.lock();
     dropModel();
     g_lock.unlock();
+}
+
+void savePrefixState(llama_context *ctx, const std::vector<llama_token> &tokens, int nCtx) {
+    const size_t size = llama_state_seq_get_size(ctx, 0);
+    if (size == 0) {
+        g_prefix = PrefixState{};
+        return;
+    }
+    g_prefix.data.assign(size, 0);
+    const auto t0 = std::chrono::steady_clock::now();
+    const size_t got = llama_state_seq_get_data(ctx, g_prefix.data.data(), size, 0);
+    const double saveMs = msSince(t0);
+    g_prefix.tokens = tokens;
+    g_prefix.modelPath = g_modelPath;
+    g_prefix.nCtx = nCtx;
+    g_prefix.valid = got == size;
+    if (!g_prefix.valid) { g_prefix.data.clear(); }
+    if (tracing()) {
+        std::fprintf(stderr, "[llama] prefix saved %zu bytes in %.0fms ok=%d\n", size,
+                     saveMs, g_prefix.valid ? 1 : 0);
+    }
 }
 
 bool ensureModel(const std::string &path) {
@@ -305,11 +339,44 @@ static char *generateLocked(const char *model_path,
     }
     tokens.resize(static_cast<size_t>(n));
 
-    // Size the context to the actual work: a 4096-token window would allocate
-    // KV for positions this call can never reach, and on iPhone that memory is
-    // scarce.
+    // The shared prefix is everything up to and including the last user turn's
+    // opener. Rebuilding it with the same template and checking that it is a
+    // strict string AND token prefix of the real prompt is what makes it safe to
+    // restore a saved state: a template that reflows the last turn (or a
+    // tokenizer that merges across the seam) simply disables the cache.
+    static const bool noPrefixCache = std::getenv("AURINK_NO_PREFIX_CACHE") != nullptr;
+    bool havePrefix = false;
+    std::vector<llama_token> prefixTokens;
+    if (count >= 2 && !noPrefixCache) {
+        std::vector<char> pbuf(1 << 16);
+        std::vector<llama_chat_message> pchat(chat.begin(), chat.end() - 1);
+        const int pk = llama_chat_apply_template(tmpl, pchat.data(),
+                                                 static_cast<size_t>(pchat.size()), false,
+                                                 pbuf.data(), static_cast<int32_t>(pbuf.size()));
+        if (pk > 0 && pk < static_cast<int>(pbuf.size())) {
+            std::string pstr(pbuf.data(), static_cast<size_t>(pk));
+            pstr += "<|im_start|>user\n";
+            if (prompt.compare(0, pstr.size(), pstr) == 0) {
+                prefixTokens.resize(pstr.size() + 16);
+                const int k = llama_tokenize(vocab, pstr.c_str(), static_cast<int32_t>(pstr.size()),
+                                             prefixTokens.data(),
+                                             static_cast<int32_t>(prefixTokens.size()), true, true);
+                if (k > 0 && k < n) {
+                    prefixTokens.resize(static_cast<size_t>(k));
+                    havePrefix = std::equal(prefixTokens.begin(), prefixTokens.end(),
+                                            tokens.begin());
+                }
+            }
+        }
+    }
+
+    // Two buckets, not "exactly what this call needs": a saved prefix state is
+    // only reusable inside a context of the same size, and every dictation
+    // prompt lands in the first bucket. A 4096-token window would allocate KV
+    // for positions these calls can never reach, which iPhone memory cannot
+    // spare.
     const int ctxNeed = n + max_new_tokens + 32;
-    const int ctxTokens = ctxNeed > 2048 ? 2048 : ctxNeed;
+    const int ctxTokens = ctxNeed > 1024 ? 2048 : 1024;
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = static_cast<uint32_t>(ctxTokens);
     // 512 is the measured sweet spot. Letting the batch grow with the prompt
@@ -335,7 +402,37 @@ static char *generateLocked(const char *model_path,
         setError(error, "無法建立推論 context");
         return nullptr;
     }
-    if (!decodeTokens(ctx, tokens.data(), n, 0, batch)) {
+    const bool cacheHit = havePrefix && g_prefix.valid &&
+                          g_prefix.nCtx == ctxTokens &&
+                          g_prefix.modelPath == g_modelPath &&
+                          g_prefix.tokens == prefixTokens;
+    const int prefixLen = havePrefix ? static_cast<int>(prefixTokens.size()) : 0;
+    bool restored = false;
+    if (cacheHit) {
+        restored = llama_state_seq_set_data(ctx, g_prefix.data.data(), g_prefix.data.size(), 0) > 0;
+        if (tracing()) {
+            std::fprintf(stderr, "[llama] prefix restore %s (%d tok, %zu bytes)\n",
+                         restored ? "ok" : "failed", prefixLen, g_prefix.data.size());
+        }
+        // A state that does not load into this context must not be trusted
+        // again; drop it and prefill normally.
+        if (!restored) { g_prefix = PrefixState{}; }
+    }
+    bool prefillOk = true;
+    if (restored) {
+        prefillOk = decodeTokens(ctx, tokens.data() + prefixLen, n - prefixLen,
+                                 prefixLen, batch);
+    } else if (havePrefix) {
+        prefillOk = decodeTokens(ctx, tokens.data(), prefixLen, 0, batch);
+        if (prefillOk && !g_prefix.valid) { savePrefixState(ctx, prefixTokens, ctxTokens); }
+        if (prefillOk) {
+            prefillOk = decodeTokens(ctx, tokens.data() + prefixLen, n - prefixLen,
+                                     prefixLen, batch);
+        }
+    } else {
+        prefillOk = decodeTokens(ctx, tokens.data(), n, 0, batch);
+    }
+    if (!prefillOk) {
         llama_free(ctx);
         setError(error, "推論失敗");
         return nullptr;
