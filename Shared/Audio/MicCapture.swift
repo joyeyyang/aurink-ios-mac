@@ -77,13 +77,26 @@ final class MicCapture {
         AurinkBridge.diag("mic", "start appState=\(UIApplication.shared.applicationState == .background ? "background" : "foreground")")
         #endif
         #if os(iOS)
-        // Always configure and activate here. Trusting a previously "armed"
-        // session was wrong: standby's reassert can fail while backgrounded
-        // ('!act' 560557684) and the stale flag then skipped activation for a
-        // take that ran in the foreground, which opened the engine into a
-        // session that was not actually active.
+        // Foreground takes always configure and activate here: trusting a
+        // previously "armed" session without checking was wrong, because
+        // standby's reassert can fail and leave the session inactive. Background
+        // takes are the exception below (see `reuseArmed`).
         let session = AVAudioSession.sharedInstance()
-        if keepAlive {
+        // A background take reuses the session standby already holds. Calling
+        // setCategory/setActive from the background throws '!act' (560557684)
+        // and tears the session down - which also kills the silent loop that
+        // keeps this process alive. Measured on iOS 26.5: a take started on
+        // screen kept delivering frames after the app was backgrounded, but a
+        // fresh activation from the background was refused.
+        var reuseArmed = false
+        #if !AURINK_KEYBOARD
+        reuseArmed = UIApplication.shared.applicationState == .background
+            && StandbyAudio.shared.inputReady
+            && session.category == .playAndRecord
+        #endif
+        if reuseArmed {
+            AurinkBridge.diag("mic", "reusing armed standby session (background take)")
+        } else if keepAlive {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
                                     options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         } else {
@@ -93,16 +106,18 @@ final class MicCapture {
             try session.setCategory(.playAndRecord, mode: .measurement,
                                     options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
         }
-        do {
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            // A session left active in a different shape (the silent standby
-            // loop, or an interruption that never reported its end) can refuse
-            // a plain activate. One explicit round normally clears it, and if it
-            // does not, the caller gets the real error instead of a fake start.
-            AurinkBridge.diag("mic", "activate failed: \(error.localizedDescription), retrying")
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        if !reuseArmed {
+            do {
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            } catch {
+                // A session left active in a different shape (the silent standby
+                // loop, or an interruption that never reported its end) can refuse
+                // a plain activate. One explicit round normally clears it, and if it
+                // does not, the caller gets the real error instead of a fake start.
+                AurinkBridge.diag("mic", "activate failed: \(error.localizedDescription), retrying")
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                try session.setActive(true, options: .notifyOthersOnDeactivation)
+            }
         }
         AurinkBridge.diag("mic", "cat=\(session.category.rawValue) inputAvailable=\(session.isInputAvailable) rate=\(Int(session.sampleRate))")
         #endif

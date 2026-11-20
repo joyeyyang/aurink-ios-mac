@@ -2,6 +2,7 @@
 import AVFoundation
 import Foundation
 import OSLog
+import UIKit
 
 /// Keeps the app alive after the user switches to another app, so the keyboard
 /// can dictate without bringing Aurink to the foreground.
@@ -102,11 +103,17 @@ final class StandbyAudio {
     /// take is recording.
     func reassert() {
         guard isRunning else { return }
-        do {
-            try configureSession()
-        } catch {
-            Self.log.error("standby reassert failed: \(error.localizedDescription, privacy: .public)")
-            AurinkBridge.diag("standby", "reassert failed: \(error.localizedDescription)")
+        // Never reconfigure the session from the background: it throws '!act'
+        // (560557684) and leaves the session INACTIVE, which is worse than
+        // leaving it alone - the next keyboard take would then have no session
+        // to reuse. While backgrounded, only keep the silent loop rolling.
+        if UIApplication.shared.applicationState != .background {
+            do {
+                try configureSession()
+            } catch {
+                Self.log.error("standby reassert failed: \(error.localizedDescription, privacy: .public)")
+                AurinkBridge.diag("standby", "reassert failed: \(error.localizedDescription)")
+            }
         }
         if player?.isPlaying != true { player?.play() }
     }

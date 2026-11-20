@@ -36,6 +36,23 @@ final class WhisperASREngine: ASREngine {
     /// buffer (own lock) and never race a decode's model state.
     private let opLock = NSLock()
 
+    /// Polled by whisper.cpp between batches. Set when a partial decode should
+    /// give up at once because the final decode is waiting for the context;
+    /// clearing it before a final decode is what keeps the real result intact.
+    private final class AbortFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value = false
+        var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        func set() { lock.lock(); value = true; lock.unlock() }
+        func clear() { lock.lock(); value = false; lock.unlock() }
+    }
+    private let partialAbort = AbortFlag()
+    private let stateLock = NSLock()
+    private var finalPending = false
+    /// True once the context was rebuilt without the GPU (a Metal failure).
+    private var limitedToCPU = false
+    private var loadedPath: String?
+
     /// One silent 0.5 s decode so the first real take is warm. Safe to call
     /// any time after load; concurrent dictation just waits out the ~1 s.
     func warmup() {
@@ -57,6 +74,8 @@ final class WhisperASREngine: ASREngine {
         guard let dir = models else { throw ASREngineError.notInstalled }
         let path = dir.appendingPathComponent(kind.requiredFiles[0]).path
         guard FileManager.default.fileExists(atPath: path) else { throw ASREngineError.notInstalled }
+        loadedPath = path
+        limitedToCPU = false
         var cp = whisper_context_default_params()
         #if targetEnvironment(simulator)
         cp.use_gpu = false
@@ -76,13 +95,13 @@ final class WhisperASREngine: ASREngine {
 
     // MARK: live partial (preview only, never inserted into the result)
 
-    /// Seconds of trailing audio fed to a partial decode.
-    private let partialWindow = 12 * 16000
-    /// Minimum seconds between two partial decodes. One small-q5 decode of
-    /// 3 s of audio costs ~0.3-0.8 s of CPU, so at 1.5 s spacing the preview
-    /// eats ~20-50% of one core; raise this (or add a tiny preview-only model)
-    /// if the device heats up.
-    private let partialMinInterval: TimeInterval = 1.5
+    /// Seconds of trailing audio fed to a partial decode. 8 s is enough for a
+    /// two-line preview and is ~40% cheaper than the 12 s window it replaced.
+    private let partialWindow = 8 * 16000
+    /// Minimum seconds between two partial decodes. Measured: a partial decode
+    /// holds the engine's opLock for 0.3-1.2 s, and the final decode waits for
+    /// it, so a tighter spacing was directly adding to the wait after stop.
+    private let partialMinInterval: TimeInterval = 2.5
     private var lastPartial = ""
     private var lastPartialAt: Date = .distantPast
 
@@ -91,6 +110,8 @@ final class WhisperASREngine: ASREngine {
     /// `stopAndDecode`, and the samples buffer has its own lock, so the audio
     /// path is never blocked. `peekPartial()` only reads the cached string.
     func requestPartial() {
+        stateLock.lock(); let pending = finalPending; stateLock.unlock()
+        guard !pending else { return }   // the result the user waits for goes first
         lock.lock()
         let recent = samples.count > partialWindow ? Array(samples.suffix(partialWindow)) : samples
         lock.unlock()
@@ -98,12 +119,15 @@ final class WhisperASREngine: ASREngine {
         let now = Date()
         guard now.timeIntervalSince(lastPartialAt) >= partialMinInterval else { return }
         lastPartialAt = now
+        partialAbort.clear()
         opLock.lock()
         defer { opLock.unlock() }
-        guard ctx != nil else { return }
+        guard ctx != nil, !partialAbort.isSet else { return }
         let speech = EnergyGate.trim(recent) ?? recent
         let piece = EnergyGate.padForModel(speech)
-        let (text, _, _) = decode(piece, prompt: WhisperPrompt.make(keywords: keywords()))
+        let (text, _, _) = decode(piece, prompt: WhisperPrompt.make(keywords: keywords()),
+                                  abortable: partialAbort)
+        guard !partialAbort.isSet else { return }
         let cleaned = ASRPostprocess.finalText(raw: text) ?? text
         lock.lock(); lastPartial = cleaned; lock.unlock()
     }
@@ -114,7 +138,15 @@ final class WhisperASREngine: ASREngine {
     }
 
     func stopAndDecode() throws -> String {
+        // Tell the preview to stop and make an in-flight one return now: its
+        // opLock hold is time the user spends staring at 整理中.
+        stateLock.lock(); finalPending = true; stateLock.unlock()
+        partialAbort.set()
+        defer {
+            stateLock.lock(); finalPending = false; stateLock.unlock()
+        }
         opLock.lock()
+        partialAbort.clear()
         defer { opLock.unlock() }
         guard ctx != nil else { throw ASREngineError.notInstalled }
         lock.lock(); let all = samples; samples.removeAll(); lastPartial = ""; lock.unlock()
@@ -159,8 +191,24 @@ final class WhisperASREngine: ASREngine {
         ctx = nil
     }
 
-    private func decode(_ audio: [Float], prompt: String) -> (String, Double, [String]) {
+    /// Rebuilds the context with `use_gpu = false`. Called once per process at
+    /// most (the flag is sticky): a Metal context that died in the background
+    /// keeps failing, and CPU whisper is far better than an empty transcript.
+    private func reloadOnCPU() -> Bool {
+        guard let path = loadedPath else { return false }
+        if let old = ctx { whisper_free(old); ctx = nil }
+        var cp = whisper_context_default_params()
+        cp.use_gpu = false
+        ctx = whisper_init_from_file_with_params(path, cp)
+        limitedToCPU = ctx != nil
+        AurinkBridge.diag("rec.asr", "reloaded CPU-only ok=\(limitedToCPU)")
+        return limitedToCPU
+    }
+
+    private func decode(_ audio: [Float], prompt: String,
+                        abortable: AbortFlag? = nil, retried: Bool = false) -> (String, Double, [String]) {
         guard let ctx else { return ("", 0, []) }
+        if let abortable, abortable.isSet { return ("", 0, []) }
         var p = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         // The decoder's audio context defaults to the full 30 s window (1500).
         // Audio of 15 s or less (every meeting block, most takes) fits in 768;
@@ -179,6 +227,15 @@ final class WhisperASREngine: ASREngine {
         p.suppress_blank = true
         p.no_speech_thold = 0.6
         p.temperature = 0
+        if let abortable {
+            // A C callback: whisper polls it between batches, so a preview
+            // decode that is already running stops within a few tens of ms.
+            p.abort_callback = { data in
+                guard let data else { return false }
+                return Unmanaged<AbortFlag>.fromOpaque(data).takeUnretainedValue().isSet
+            }
+            p.abort_callback_user_data = Unmanaged.passUnretained(abortable).toOpaque()
+        }
         return language.withCString { lang in
             prompt.withCString { pr in
                 p.language = lang
@@ -186,7 +243,18 @@ final class WhisperASREngine: ASREngine {
                 let rc = audio.withUnsafeBufferPointer { buf in
                     whisper_full(ctx, p, buf.baseAddress, Int32(buf.count))
                 }
-                guard rc == 0 else { return ("", 0, []) }
+                guard rc == 0 else {
+                    // whisper_full failing instantly (12 ms, 0 chars) is what a
+                    // dead Metal context looks like after the app was
+                    // backgrounded: the decode never touched the audio. Rebuild
+                    // the context on the CPU and retry once, so a take is never
+                    // silently lost.
+                    AurinkBridge.diag("rec.asr", "whisper_full rc=\(rc) samples=\(audio.count) gpu=\(!limitedToCPU) partial=\(abortable != nil)")
+                    if !retried, !limitedToCPU, reloadOnCPU() {
+                        return decode(audio, prompt: prompt, abortable: nil, retried: true)
+                    }
+                    return ("", 0, [])
+                }
                 var text = ""
                 var sum = 0.0
                 var n = 0

@@ -358,9 +358,9 @@ static char *generateLocked(const char *model_path,
     if (tracing()) {
         const double totalMs = msSince(startedAll);
         std::fprintf(stderr,
-                     "[llama] load=%.0fms prompt=%d tok prefill=%.0fms gen=%d tok "
+                     "[llama] load=%.0fms gpu=%d prompt=%d tok prefill=%.0fms gen=%d tok "
                      "decode=%.0fms (%.1f tok/s) total=%.0fms think=%s\n",
-                     loadMs, n, prefillMs, generated, decodeMs,
+                     loadMs, g_modelUsedGPU ? 1 : 0, n, prefillMs, generated, decodeMs,
                      decodeMs > 0 ? generated / (decodeMs / 1000.0) : 0.0,
                      totalMs,
                      out.find("<think") != std::string::npos ? "yes" : "no");
