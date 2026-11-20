@@ -5,12 +5,13 @@ import SwiftUI
 /// Pass `model:` a PolishModel to show real pipeline output (raw ASR text, live
 /// phase, engine tag, honest caveats, the 原文/EN translation toggle). Without
 /// one it renders the original sample, so previews and any not-yet-wired shell
-/// keep working unchanged. 貼上 / 複製 / 重錄 still go to `onAction` - the paste
-/// and copy themselves belong to the shell (slices C/E).
+/// keep working unchanged. 貼上 / 複製 copy to clipboard; 重錄 goes back.
 struct ResultScreen: View {
     var model: PolishModel? = nil
+    /// Called after an action: 0=貼上, 1=複製, 2=重錄.
     var onAction: (Int) -> Void = { _ in }
     @State private var english = false
+    @State private var copied = false
 
     var body: some View {
         if let model {
@@ -28,12 +29,13 @@ struct ResultScreen: View {
             tag("原文", right: asrTag(model)).padding(.top, 14)
             Text(model.rawText.isEmpty ? "還沒有內容" : model.rawText)
                 .font(AFont.sans(13, .light)).lineSpacing(7).foregroundStyle(Palette.grey).padding(.top, 10)
+                .textSelection(.enabled)
             tag("潤飾", right: engineTag(model)).padding(.top, 24)
             polishedContent(model)
             Spacer(minLength: 16)
             HStack { Spacer(); languagePicker(model) }
                 .padding(.bottom, 12)
-            InkButtonRow(titles: ["貼上 ⌘V", "複製", "重錄"], action: onAction)
+            actionButtons(text: copyableText(model))
         }
     }
 
@@ -58,6 +60,7 @@ struct ResultScreen: View {
                 (Text(result.text) + Text("▏"))
                     .font(AFont.serif(19, .semibold)).lineSpacing(9)
                     .foregroundStyle(Palette.ink).padding(.top, 10)
+                    .textSelection(.enabled)
                 if let caveat = result.caveat {
                     MonoCaption(text: "※ " + caveat, tracking: 1).padding(.top, 8)
                 }
@@ -139,10 +142,12 @@ struct ResultScreen: View {
         VStack(alignment: .leading, spacing: 0) {
             tag("原文", right: english ? "ASR · 00:11" : "ASR · 00:42").padding(.top, 14)
             Text(sampleRaw).font(AFont.sans(13, .light)).lineSpacing(7).foregroundStyle(Palette.grey).padding(.top, 10)
+                .textSelection(.enabled)
             tag("潤飾", right: "LOCAL 9B").padding(.top, 24)
             (Text(samplePolished) + Text("▏"))
                 .font(AFont.serif(19, .semibold))
                 .lineSpacing(9).foregroundStyle(Palette.ink).padding(.top, 10)
+                .textSelection(.enabled)
             HStack(spacing: 16) {
                 if english { stat("FILLERS", "3"); stat("用時", "0.6s") }
                 else { stat("刪減贅字", "6"); stat("斷句", "2"); stat("用時", "0.9s") }
@@ -151,8 +156,31 @@ struct ResultScreen: View {
             Spacer(minLength: 16)
             HStack { Spacer(); InkSegmented(options: ["繁中", "EN"], selection: Binding(get: { english ? 1 : 0 }, set: { english = $0 == 1 })) }
                 .padding(.bottom, 12)
-            InkButtonRow(titles: english ? ["Paste ⌘V", "Copy", "Retry"] : ["貼上 ⌘V", "複製", "重錄"], action: onAction)
+            actionButtons(text: samplePolished)
         }
+    }
+
+    private func actionButtons(text: String) -> some View {
+        VStack(spacing: 6) {
+            InkButtonRow(titles: english ? ["Paste ⌘V", copied ? "Copied" : "Copy", "Retry"] : ["貼上 ⌘V", copied ? "已複製" : "複製", "重錄"]) { i in
+                switch i {
+                case 0, 1:
+                    if !text.isEmpty {
+                        Clipboard.set(text)
+                        copied = true
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
+                    }
+                    onAction(i)
+                default:
+                    onAction(i)
+                }
+            }
+        }
+    }
+
+    private func copyableText(_ model: PolishModel) -> String {
+        if let result = model.result, !result.text.isEmpty { return result.text }
+        return model.rawText
     }
 
     // MARK: - shared pieces

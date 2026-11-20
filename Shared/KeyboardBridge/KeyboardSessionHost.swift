@@ -87,6 +87,10 @@ final class KeyboardSessionHost {
         heartbeat = Task { [weak self] in
             while !Task.isCancelled {
                 AurinkBridge.beat()
+                // Also poll for commands: Darwin notifications can be missed when
+                // the app is backgrounded/suspended. The App Group write is
+                // persistent, so polling catches anything the notification didn't.
+                await self?.handlePendingCommand()
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 _ = self
             }
@@ -184,7 +188,7 @@ final class KeyboardSessionHost {
             lastHandled = env.issuedAt
             return
         }
-        AurinkBridge.diag("app.cmd", "\(env.command.rawValue) age=\(Int(Date().timeIntervalSince(env.issuedAt)))s")
+        AurinkBridge.diag("app.cmd", "\(env.command.rawValue) age=\(Int(Date().timeIntervalSince(env.issuedAt)))s poll=\(lastHandled == .distantPast ? "first" : "repeat")")
         lastHandled = env.issuedAt
         switch env.command {
         case .start: await begin(sessionID: env.sessionID)

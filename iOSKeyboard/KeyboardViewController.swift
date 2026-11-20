@@ -48,22 +48,22 @@ final class KeyboardViewController: UIInputViewController {
         session.detach()
     }
 
-    /// Extensions cannot call UIApplication.shared; walk the responder chain to an object that can open a URL.
-    /// Returns true when a responder accepted the URL. A keyboard cannot always
-    /// open its app (iOS gives extensions no sanctioned way), so the caller uses
-    /// this to tell the user to open it by hand instead of claiming it did.
+    /// Open the containing app. `extensionContext.open` is the documented way for
+    /// a keyboard extension to do it (requires "Allow Full Access"); the responder
+    /// chain is a legacy fallback because `openURL:` is unreliable on newer iOS.
     @discardableResult
     func openContainingApp(_ url: URL) -> Bool {
+        var attempted = false
+        extensionContext?.open(url) { _ in }
         let selector = NSSelectorFromString("openURL:")
         var responder: UIResponder? = self
         while let r = responder {
-            if r.responds(to: selector), !(r is UIViewController) {
+            if r.responds(to: selector) {
                 _ = r.perform(selector, with: url)
-                return true
+                attempted = true
             }
             responder = r.next
         }
-        extensionContext?.open(url, completionHandler: nil)
-        return false
+        return attempted || extensionContext != nil
     }
 }

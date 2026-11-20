@@ -332,7 +332,30 @@ struct RecordTab: View {
             .accessibilityLabel(model.isRecording ? "停止並潤飾" : "開始錄音")
             .onAppear { ring = true }
             Text(recordCaption)
-                .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 12)
+                .font(AFont.sans(11)).tracking(4).foregroundStyle(Palette.grey).padding(.top, 6).padding(.bottom, 8)
+            if let host = keyboardHost, let text = host.lastReadyText, !text.isEmpty, !model.isRecording {
+                Button {
+                    Clipboard.set(text)
+                    #if os(iOS)
+                    let gen = UINotificationFeedbackGenerator()
+                    gen.notificationOccurred(.success)
+                    #endif
+                } label: {
+                    VStack(spacing: 3) {
+                        Text("已複製到剪貼簿")
+                            .font(AFont.sans(13, .semibold)).tracking(2)
+                        Text("點左上角 ◀ 返回上一個 App 貼上")
+                            .font(AFont.sans(11)).tracking(1)
+                            .foregroundStyle(Color.white.opacity(0.85))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11).padding(.horizontal, 14)
+                    .background(Palette.ink)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16).padding(.bottom, 10)
+            }
             InkRule()
             InkWave(height: 44).padding(.horizontal, 2)
         }

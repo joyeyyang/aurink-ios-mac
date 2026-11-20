@@ -38,6 +38,7 @@ struct HistoryScreen: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 (tag(item.kind) + Text(item.text))
                                     .font(AFont.sans(13)).lineSpacing(5).foregroundStyle(Palette.ink)
+                                    .textSelection(.enabled)
                                 if item.failed {
                                     Text("[未完成]").font(AFont.mono(9, .bold)).foregroundStyle(Palette.grey)
                                 }
@@ -46,6 +47,7 @@ struct HistoryScreen: View {
                                 if !item.raw.isEmpty, item.raw != item.text {
                                     Text(item.raw).font(AFont.mono(10)).foregroundStyle(Palette.grey)
                                         .lineLimit(2)
+                                        .textSelection(.enabled)
                                 }
                             }
                             Spacer(minLength: 0)
